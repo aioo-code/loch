@@ -1,0 +1,10 @@
+bin/
+obj/
+node_modules/
+dist/
+.runtime/
+.vs/
+*.pfx
+*.pem
+*.key
+*.user

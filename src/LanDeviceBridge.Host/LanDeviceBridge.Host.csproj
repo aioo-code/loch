@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <NativeRtcDirectory>$(MSBuildThisFileDirectory)../../.runtime/libdatachannel-v0.25.0-windows-x64</NativeRtcDirectory>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(NativeRtcDirectory)/bin/datachannel.dll')">
+    <Content Include="$(NativeRtcDirectory)/bin/datachannel.dll" Link="datachannel.dll"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(NativeRtcDirectory)/LICENSE" Link="libdatachannel.LICENSE"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

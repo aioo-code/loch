@@ -1,0 +1,65 @@
+body { margin: 0; }
+main { display: grid; gap: 16px; max-width: 36rem; margin: 0 auto; padding: 16px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: 1.5rem; line-height: 1.2; }
+h2 { font-size: 1.0625rem; }
+h3 { font-size: .9375rem; }
+.page-top, .connection, .connection-title, .connection-retry, .media-row, .form-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.page-top, .connection, .connection-retry, .media-row { justify-content: space-between; }
+.page-brand { display: flex; align-items: center; gap: 8px; }
+.connections { display: grid; gap: 12px; padding: 0; margin: 0; list-style: none; }
+.connection-card, .card-content { padding: 16px; }
+.connection-identity, .media-copy { min-width: 0; overflow-wrap: anywhere; }
+.connection-title { flex-wrap: wrap; gap: 4px 8px; }
+.connection-identity p, .media-copy p, .connection-retry p {
+  margin-top: 4px;
+  font-size: .8125rem;
+  color: color-mix(in srgb, currentColor 75%, transparent);
+}
+.connection-card > [role=alert] { margin-top: 12px; }
+.pair-scope { font-size: .875rem; }
+.media-row, .connection-retry {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-block-start: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+.media-row button, .connection-retry button { flex-shrink: 0; }
+.sound-volume { margin-top: 12px; }
+main button, main summary { min-height: 44px; }
+summary { cursor: pointer; }
+summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.connection-menu { position: relative; }
+.connection-menu summary {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  border-radius: 6px;
+  font-size: 1.25rem;
+  list-style: none;
+}
+.connection-menu summary::-webkit-details-marker { display: none; }
+.connection-menu summary:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+.menu-actions {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  display: grid;
+  gap: 4px;
+  min-width: max-content;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 8px;
+  background: Canvas;
+  color: CanvasText;
+}
+.card-content, form, .pair-fields { display: grid; gap: 12px; }
+.manual-connection summary { align-content: center; }
+.form-actions { flex-wrap: wrap; }
+
+@media (max-width: 340px) {
+  .media-row { align-items: flex-start; flex-direction: column; gap: 6px; }
+}

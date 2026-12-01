@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'">
+  <style>
+    html, body { height: 100%; margin: 0; overflow: hidden; color-scheme: light dark; background: Canvas; }
+    canvas {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100vw;
+      height: 100vh;
+      object-fit: contain;
+      transform: translate(-50%, -50%) rotate(var(--rotation, 0deg));
+    }
+    canvas[data-quarter-turn] { width: 100vh; height: 100vw; }
+  </style>
+  <title>摄像头预览</title>
+</head>
+<body>
+  <canvas aria-label="共享摄像头画面"></canvas>
+  <script src="preview.js"></script>
+</body>
+</html>
