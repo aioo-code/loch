@@ -1,122 +1,62 @@
-# Loch · 局域网设备能力通道
+# Loch
 
-Loch 通过局域网直连 Windows 与手机浏览器，让配对设备共享摄像头、麦克风和电脑声音。应用与 Agent 可通过 Windows 本机接口订阅视频与麦克风。
+[简体中文](README.zh-CN.md) · [Download for Windows](https://github.com/aioo-code/loch/releases/latest) · [MIT license](LICENSE)
 
-## 连接与配对
+Loch pairs a Windows PC with a phone browser over your local network. Use the phone as a camera or microphone, listen to PC audio on the phone, or connect a local application or agent to the shared camera and microphone. Pairing and media work directly on the LAN with no account, cloud service, or relay.
 
-WinUI 3 管理窗口生成六位配对码、二维码和配对链接。手机可扫码、粘贴链接或输入局域网地址和六位码，确认后通过 WSS 建立会话。一个页面可同时连接多台主机，一台主机可接入多个 Web 会话。本机调用方凭令牌读取设备和在线状态。短码三分钟有效，一次使用，连续输错八次后需要重新生成。
+## Screenshots
 
-配对记录保存在 Windows 当前用户的 `%LOCALAPPDATA%\Loch\pairings.json`，可用 `BRIDGE_PAIRING_STORE` 指定其他本地文件。Windows 保存设备信息和凭据哈希，手机浏览器在当前 Loch HTTPS 地址的网站数据中保存配对凭据。电脑重启、浏览器重开或网络恢复后可自动重连。主动断开会保留配对，之后可手动重连。任一端移除配对会撤销凭据。若在手机端离线移除，手机立即清除该连接，撤销操作会在手机页面再次连得上电脑时送达。
+<table>
+  <tr>
+    <th scope="col">Windows desktop</th>
+    <th scope="col">Phone PWA</th>
+  </tr>
+  <tr>
+    <td><img src="docs/images/desktop.png" alt="Loch for Windows sharing PC audio with a paired demo phone" width="640"></td>
+    <td><img src="docs/images/phone.png" alt="Loch phone PWA receiving PC audio and displaying camera and microphone controls" width="220"></td>
+  </tr>
+</table>
 
-配对并保持连接后，Windows 和手机都可开启或停止对应设备的摄像头、麦克风和电脑声音。手机页面在前台时可接收 Windows 发起的操作。浏览器首次要求摄像头、麦克风权限或播放操作时，在手机上完成确认，对应通道即可继续。连接断开后会停止媒体传输，重连后可重新开启。
+The screenshots show a demo pairing in the current Chinese-language interface.
 
-## 摄像头共享
+## What you can do
 
-在 Windows「拍摄」页点击「开启手机摄像头」，或在手机为指定电脑点击「共享摄像头」。一份采集可同时发送给多台已选电脑，每条连接可独立停止。停止最后一条共享时，浏览器释放摄像头。
+- Pair by QR code or a six-digit code. Pairings survive restarts, and either side can remove them. One PC can connect to multiple phones, and one phone can connect to multiple PCs.
+- View the phone camera on Windows over WebRTC H.264 with three quality presets, preview rotation, live frame rate, and bitrate.
+- Listen to the phone microphone on Windows, or listen to Windows system audio on the phone, including while the PC speakers are muted. The phone can set a separate listening volume for each PC.
+- Subscribe to a shared camera or microphone from another process through the authenticated Windows loopback API.
 
-视频使用 WebRTC H.264。Windows 通过 WSS 交换连接描述，媒体通过局域网 UDP 直连。运行时使用本机构建产物与局域网地址。
+## Get started
 
-Windows 窗口中的「摄像头预览」会读取正在共享的视频流。多台 Web 设备同时共享时可选择预览设备。预览右上角的「旋转 90°」每次顺时针旋转预览画面，窗口打开期间会记住各设备的角度。预览使用本机 WebView2 解码，局域网视频同时可供其他本机调用方订阅。
+Use the portable ZIP on **Windows 11 x64**. It includes .NET and the Windows App SDK. Install the system runtimes if they are missing. [WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) · [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)
 
-右侧工作区默认打开「拍摄」。预览标题下每秒更新本机解码帧率和收到的 H.264 视频码率。切换选项卡时保持当前预览订阅。
+1. Download `Loch-v*-win-x64.zip`, extract the entire archive, and open PowerShell in the extracted folder. [Latest release](https://github.com/aioo-code/loch/releases/latest)
+2. Run `.\Start-Loch.ps1`. If the PC has multiple private IPv4 addresses, run `.\Start-Loch.ps1 -Address 192.168.1.10` with the address your phone can reach.
+3. On your phone, import and trust the public `bridge-root.cer` at the path printed by the script. On iOS, also enable full trust for the installed root in Certificate Trust Settings. Keep `bridge.pfx` on the PC.
+4. With both devices on the same LAN, select **添加设备** (Add device) in Loch. Scan the QR code, or open the printed HTTPS address and enter the six-digit code. If Windows Firewall prompts, allow access on your private network. Start the camera, microphone, or PC audio from either device. Approve any browser prompts on the phone.
 
-桌面预览限制等待处理的帧数。预览解码积压或失败时，通过已有的 WebRTC 连接请求关键帧并恢复画面。
+The launcher uses HTTPS port `17360` on the LAN and API port `17361` on loopback. It stores pairings and certificates under `%LOCALAPPDATA%\Loch`. The local HTTPS leaf certificate expires after seven days. To renew it, close Loch, run `.\Start-Loch.ps1 -RenewCertificate`, and trust the new root on the phone.
 
-在 Windows 侧栏选中设备后，可在预览右上角设置画质。三档的目标分辨率和编码码率上限分别为流畅 480p／1.2 Mbps、清晰 720p／3.5 Mbps、高清 1080p／8 Mbps。默认清晰，共享期间可以切档。实际画幅显示在预览标题下，受摄像头、浏览器和网络影响。同一个 Web 页面连多台电脑时，各连接的档位独立设置。
+If PowerShell blocks the downloaded script, verify the ZIP with the SHA-256 file from the release, then run `Unblock-File -LiteralPath .\Start-Loch.ps1` for that file. If an iPhone connects but plays no sound, check its silent mode and media volume.
 
-支持起始码率提示的浏览器从档位对应的估值启动，并持续按连接状况调整。流畅、清晰、高清三档的起始估值分别是 0.75、1.5、2.2 Mbps。
+## Build and test
 
-桌面采用左侧设备列表和主预览区。初次打开窗口会生成二维码，配对完成后收起，可通过「添加设备」再次打开。窗口较窄时，左上角按钮可展开或收起设备侧栏。底栏显示局域网地址和在线设备数。
+Install the .NET 10 SDK and Node.js 24 on Windows x64. From the repository root, run these commands in PowerShell.
 
-设备行右键、行末「⋯」和工作区顶部「连接操作」均可管理该设备。手机打开连接卡片的「⋯」可执行相同操作。「断开连接」结束当前会话及媒体传输，保留配对和画质设置，可在手机页面点「重连」。「移除配对」需要确认，会撤销凭据，再次使用时需要重新扫码。
-
-## 双向音频
-
-- **语音**　在 Windows「语音」页开启手机麦克风，或在手机点「共享麦克风」。接通后 Windows 开始播放，应用和 Agent 仍可同时订阅。
-- **声音**　在 Windows「声音」页点「共享电脑声音」，或在手机点「收听电脑声音」。Windows 开始采集并传给这一部手机，采集会排除 Loch 自己的监听回放。
-
-使用 Windows 主扬声器静音时，仍可在手机收听继续播放的应用音频。各电脑连接可在手机独立设置「手机收听音量」，范围为 0–400%，默认 200%。音量设置随配对保存在当前手机浏览器，输出峰值由手机播放端压缩器控制。
-
-如果 iPhone 已接通但听不到声音，先在电脑上播放一段音频，再检查 iPhone 的静音模式和媒体音量。在 iPhone 的 Edge 隐私标签中，已实测关闭手机静音模式后恢复播放。
-
-手机的声音缓冲从 60 毫秒开始，遇到欠载时逐步增加，目标上限 120 毫秒。重新接上音频时做短淡入淡出。配对连接共享声音期间，本机设备接口的 `soundDiagnostics` 提供采集包数、输入满幅包数、手机欠载和丢弃次数及最近的播放缓冲状态。诊断信息只包含统计量。
-
-两条音频连接各自开启、停止，可与摄像头同时使用。Windows 工作区顶部标明正在监听或共享声音的设备，切换设备或选项卡后仍可停止对应通道。手机连接卡片会显示声音的开启、等待、静音和有信号状态。音频在同一台 Loch 的局域网 TLS WebSocket 内传送，使用 48 kHz PCM16，语音为单声道，电脑声音为立体声，每包 20 ms。Windows 采集和播放使用 NAudio.Wasapi 3.3.0。 [NAudio.Wasapi](https://www.nuget.org/packages/NAudio.Wasapi/3.3.0)
-
-应用与 Agent 可凭本机令牌从 `ws://127.0.0.1:17361/local/v1/devices/{设备 ID}/audio/voice` 订阅正在共享的麦克风。首条文本消息为 `audio-ready` 格式描述，后续每条二进制消息是一包小端有符号 PCM16。`GET /local/v1/devices` 中的 `voiceActive` 和 `soundEnabled` 表示当前音频状态。
-
-## 构建和试用
-
-从源码构建需要 .NET 10 SDK、Node.js 24 和 Windows x64。完整媒体功能已在 Windows 11 x64 上验证。直接运行构建输出时，系统需要 .NET 10 Runtime、ASP.NET Core 10 Runtime、WebView2 和 Visual C++ x64 运行库。 [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) · [Visual C++ 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)
-
-从仓库根目录运行：
-
-~~~powershell
-& ./tools/Get-LibDataChannel.ps1
+```powershell
+.\tools\Get-LibDataChannel.ps1
 npm --prefix web ci
 npm --prefix web run check
 dotnet build src/LanDeviceBridge.Desktop -p:Platform=x64
-~~~
-
-摄像头依赖 [libdatachannel v0.25.0](https://github.com/paullouisageneau/libdatachannel/releases/tag/v0.25.0) 的 Windows x64 发布包。准备脚本校验固定 SHA-256，构建时把 DLL 和许可文件放入运行产物。首次准备依赖需要能获取发布包。
-
-首次局域网试用从同一支 PowerShell 启动。把示例 IP 改为本机实际的局域网 IPv4 地址。生成的是短期开发证书，供显式试用。手机只导入并信任公开的 `bridge-root.cer`，PFX 文件和密码留在电脑本机。
-
-~~~powershell
-$env:BRIDGE_ADDRESS = '192.168.1.10'
-$env:BRIDGE_CERTIFICATE_PASSWORD = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
-$env:BRIDGE_LOCAL_TOKEN = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
-dotnet run --project src/LanDeviceBridge.Host -- certificate .runtime
-$env:BRIDGE_CERTIFICATE = (Resolve-Path .runtime/bridge.pfx).Path
-& './src/LanDeviceBridge.Desktop/bin/x64/Debug/net10.0-windows10.0.26100.0/win-x64/LanDeviceBridge.Desktop.exe'
-~~~
-
-开发证书七天到期。如需复建，请使用另一个证书输出目录。设备访问的地址必须与证书签发地址一致。局域网 HTTPS 默认端口为 17360，本机 API 默认端口为 17361。第二台 Windows 用 `BRIDGE_WEB_ORIGIN` 指定手机 PWA 的首页来源。在同一个 PWA 中粘贴第二台电脑复制的配对链接，也可以填写地址和配对码。首次浏览器信任流程由使用者完成。
-
-本机接口在 `127.0.0.1` 提供 `GET /local/v1/devices`。需要接入调用方时，在启动前给 `BRIDGE_LOCAL_TOKEN` 配置高熵令牌，并通过 `Authorization: Bearer` 头传入。测试也使用本机 `POST /local/v1/invitation` 创建邀请。
-
-## 本机应用读取摄像头
-
-完成共享后，`GET /local/v1/devices` 的 `videoActive` 表示该设备已开放视频会话。以同一个本机令牌连接 `ws://127.0.0.1:17361/local/v1/devices/{设备 ID}/video`。首条文本消息声明 `codec: h264` 和 `format: annex-b`，后续每条二进制消息是一份 H.264 access unit。订阅从关键帧开始。共享结束时，流连接结束。使用同一 `BRIDGE_LOCAL_TOKEN` 的独立进程可并行订阅。
-
-示例连接第一台正在共享摄像头的设备，读取 30 帧并写入新文件。与宿主使用同一环境变量令牌。
-
-~~~powershell
-$headers = @{ Authorization = "Bearer $env:BRIDGE_LOCAL_TOKEN" }
-$device = Invoke-RestMethod 'http://127.0.0.1:17361/local/v1/devices' -Headers $headers |
-    Where-Object videoActive | Select-Object -First 1
-if (-not $device) { throw '请先在 Web 端共享摄像头。' }
-dotnet run --file tools/ReceiveVideo.cs -- 17361 $device.id .runtime/sample.h264 30
-~~~
-
-## 验收
-
-### 视频诊断
-
-共享摄像头时，Loch 每两秒把手机采集和编码、Windows 收流、桌面解码统计记录到 `%LOCALAPPDATA%\Loch\Logs\video-*.jsonl`。日志按视频会话标记，包含可用码率、浏览器报告的限制、收到的丢包与往返时间数据，以及预览清队列、解码错误和关键帧请求计数。旧版手机页面或浏览器未提供的指标会保留为空。日志内容是统计量和会话随机编号。
-
-在仓库根目录运行 `pwsh -File tools/Analyze-VideoLog.ps1`。默认分析最近的日志，支持通过 `-Path` 指定文件和 `-Last` 调整显示的样本数。报告按连续样本提示掉帧阶段，浏览器的带宽限制可以进一步结合反馈协商、实际丢包和时延判断。可在启动前用 `BRIDGE_VIDEO_LOG_DIR` 指定其他本机目录。
-
-### 联测
-
-~~~powershell
-python -B tests/pairing_smoke.py
-python -B tests/pairing_smoke.py --video
 node --test tests/sound_playback.mjs
-~~~
+```
 
-脚本使用前述构建产物、Python Playwright、Edge 和 Git for Windows 随附的 OpenSSL。创建两个独立 Kestrel 进程和两个浏览器页面，核验 TLS 证书、拒绝未授权访问、拒绝重用邀请、两个方向的多连接，以及结束主机 A 后主机 B 的会话仍在线。运行目录位于 `.runtime/`，含 390px 实际页面截图。手机使用 Astryx Neutral 0.7.16 的实际组件。
+To build the self-contained Windows ZIP and checksum, run `.\tools\Build-Release.ps1 -Version 0.1.0`.
 
-视频联测使用 Edge 合成画面，经 WebRTC 发送至两个本机通道。两个独立订阅同时读取其中一台通道，另一台也能读取。用 Edge 解码本机订阅程序写出的 H.264 数据，并验证停止一条共享后另一条继续收到画面。测试保留 390px 页面截图。
+The loopback API accepts `Authorization: Bearer <token>` at `127.0.0.1:17361`. `GET /local/v1/devices` lists devices and sharing state. The `video` WebSocket delivers H.264 Annex B and `audio/voice` delivers little-endian PCM16 under `/local/v1/devices/{deviceId}/`. Use `BRIDGE_LOCAL_TOKEN` when launching the source build for API development. [Development guide and diagnostics in Chinese](docs/development.zh-CN.md)
 
-桌面本机离屏验证覆盖 200% 显示缩放、深浅主题、宽窗与窄窗侧栏、二维码使用后收起，以及选择两路合成摄像头时 WebView2 解码出对应的画幅。旋转测试核对了每个直角方向、横竖窗口内完整显示画面和切换设备时恢复各自的角度。此前的预览版本已在一台真实手机和一台 Windows 上确认摄像头画面。安装态 PWA、两台物理 Windows 联测和真机双向音频待复验。
+## Support and license
 
-用 Edge 合成 1080p 摄像头测试了 Windows 实时切档并解码 720p、1080p 和 480p。通过未选中设备的右键菜单断开后，该设备的共享结束，另一设备持续在线。被断开的设备可使用原配对重连。
+Report issues with your Windows version, phone browser, and steps to reproduce. Remove pairing data and credentials before attaching logs. [GitHub Issues](https://github.com/aioo-code/loch/issues)
 
-从 Edge 向 WinUI 发送合成视频，核对帧率和码率实时出现、切换三个选项卡保持预览订阅、停止共享后清空统计。
-
-音频联测用浏览器合成麦克风验证 Windows 监听和本机 PCM 订阅，用独立的 Windows 合成音源验证 WASAPI 采集及浏览器播放。测试覆盖声音授权前的拒绝和停止共享后的连接释放。
-
-## 许可证
-
-Loch 源码使用 [MIT 许可证](LICENSE)。第三方依赖遵循各自的许可条款。
+Loch source code is MIT-licensed. The Windows archive includes third-party license notices. [MIT license](LICENSE)
