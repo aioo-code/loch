@@ -37,7 +37,7 @@ Loch 在局域网内直连 Windows 与手机浏览器。把手机当作电脑的
 
 启动脚本默认使用局域网 HTTPS 端口 `17360` 和本机 API 端口 `17361`，配对与证书保存在 `%LOCALAPPDATA%\Loch`。本地 HTTPS 叶证书七天到期。关闭 Loch 后运行 `.\Start-Loch.ps1 -RenewCertificate` 可以续发证书，随后在手机上信任新的根证书。
 
-如果 PowerShell 阻止运行下载的脚本，先用 Release 中的 SHA-256 文件核验 ZIP，再对该文件执行 `Unblock-File -LiteralPath .\Start-Loch.ps1`。如果 iPhone 已连接却听不到声音，请检查手机的静音模式和媒体音量。
+如果 PowerShell 阻止运行下载的脚本，先用 Release 中的 SHA-256 文件核验 ZIP，再对该文件执行 `Unblock-File -LiteralPath .\Start-Loch.ps1`。 接着运行 `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Start-Loch.ps1`，在新的 PowerShell 会话中启动 Loch。如果 iPhone 已连接却听不到声音，请检查手机的静音模式和媒体音量。
 
 ## 构建与测试
 

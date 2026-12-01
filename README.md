@@ -37,7 +37,7 @@ Use the portable ZIP on **Windows 11 x64**. It includes .NET and the Windows App
 
 The launcher uses HTTPS port `17360` on the LAN and API port `17361` on loopback. It stores pairings and certificates under `%LOCALAPPDATA%\Loch`. The local HTTPS leaf certificate expires after seven days. To renew it, close Loch, run `.\Start-Loch.ps1 -RenewCertificate`, and trust the new root on the phone.
 
-If PowerShell blocks the downloaded script, verify the ZIP with the SHA-256 file from the release, then run `Unblock-File -LiteralPath .\Start-Loch.ps1` for that file. If an iPhone connects but plays no sound, check its silent mode and media volume.
+If PowerShell blocks the downloaded script, verify the ZIP with the SHA-256 file from the release, then run `Unblock-File -LiteralPath .\Start-Loch.ps1` for that file. Then run `powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\Start-Loch.ps1` to start Loch in a new PowerShell session. If an iPhone connects but plays no sound, check its silent mode and media volume.
 
 ## Build and test
 
