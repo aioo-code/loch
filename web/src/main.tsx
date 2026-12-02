@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlertDialog } from '@astryxdesign/core/AlertDialog';
 import { Badge } from '@astryxdesign/core/Badge';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Slider } from '@astryxdesign/core/Slider';
-import { TextInput } from '@astryxdesign/core/TextInput';
 import { InternationalizationProvider } from '@astryxdesign/core/i18n';
 import zhCN from '@astryxdesign/core/locales/zh-CN.generated.js';
 import { Theme } from '@astryxdesign/core/theme';
@@ -16,8 +15,13 @@ import '@astryxdesign/core/astryx.css';
 import '@astryxdesign/theme-neutral/theme.css';
 import './styles.css';
 import { CameraSharing, isCameraQuality, type CameraQuality, type CameraStatus } from './camera';
+import { ChannelCamera, type ChannelConnection } from './channel-camera';
+import { usePwaUpdate } from './pwa-update';
+import { useRemoteNavigation } from './remote-navigation';
+import { RemoteSettings, useAppearance, useDeviceName, type Appearance } from './remote-settings';
+import { registerBrowserTerminal } from './terminal';
 import { AudioSharing, defaultSoundVolume, maxSoundVolume, type AudioKind, type AudioStatus } from './audio';
-import { deletePairing, pairingPrefix, privateOrigin, restorePairings, savePairing, storedPairing, type Pair } from './pairings';
+import { deletePairing, pairingPrefix, restorePairings, savePairing, storedPairing, type Pair } from './pairings';
 
 type ConnectionState = '正在连接' | '已连接' | '已断开';
 type MediaKind = 'camera' | AudioKind;
@@ -31,20 +35,20 @@ function MediaRow({ title, text, label, disabled, error, onClick }: {
   </div>;
 }
 
-const initialCode = new URLSearchParams(location.hash.slice(1)).get('pair') ?? '';
-if (initialCode) history.replaceState(history.state, '', location.pathname);
-
-function App() {
-  const [origin, setOrigin] = useState(location.origin);
-  const [code, setCode] = useState(initialCode);
-  const [name, setName] = useState('我的 Web 设备');
+function App({ appearance, setAppearance }: {
+  appearance: Appearance;
+  setAppearance: (mode: Appearance) => void;
+}) {
+  useEffect(registerBrowserTerminal, []);
+  const { updateReady, refreshing, error: refreshError, refresh, checkUpdate, checking, checkMessage } = usePwaUpdate();
+  const [deviceName, setDeviceName] = useDeviceName();
+  const [channel, setChannel] = useState<ChannelConnection>({ joining: false, sharing: false });
+  const { page, toggleSettings } = useRemoteNavigation(!!channel.number);
+  const [confirmRefresh, setConfirmRefresh] = useState(false);
   const [status, setStatus] = useState('');
-  const [pending, setPending] = useState(false);
   const [records, setRecords] = useState(restorePairings);
   const pairs = records.filter(pair => !pair.revoking);
   const recordsRef = useRef(records);
-  const [adding, setAdding] = useState(Boolean(initialCode));
-  const [fromQr, setFromQr] = useState(Boolean(initialCode));
   const [removing, setRemoving] = useState<Pair | null>(null);
   const [connectionState, setConnectionState] = useState<Record<string, ConnectionState>>({});
   const sockets = useRef(new Map<string, WebSocket>());
@@ -192,7 +196,7 @@ function App() {
         updateAudio(pair.origin, 'sound', { active: false, text: '电脑声音开启失败，可重试。', error: true });
       } else if (message.type === 'pairing-removed') {
         forgetPairing(pair);
-        setStatus('配对已移除。再次使用时，请重新配对。');
+        setStatus('旧设备连接已移除。');
       } else if (message.type === 'device-disconnected') {
         disconnect(pair);
       } else if (message.type === 'video-answer') {
@@ -206,7 +210,7 @@ function App() {
       if (sockets.current.get(pair.origin) !== socket) return;
       if (event.code === 1008 && event.reason === 'Pairing required') {
         forgetPairing(pair);
-        setStatus('配对已失效，请重新配对。');
+        setStatus('旧设备连接已失效，可通过服务加入频道。');
         return;
       }
       clearConnection(pair.origin);
@@ -286,57 +290,6 @@ function App() {
     };
   }, []);
 
-  async function pair(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    audio.current.prepare();
-    setStatus('');
-    setPending(true);
-    try {
-      const entered = code.trim();
-      const link = entered.includes('://') ? new URL(entered) : null;
-      if (link && (link.username || link.password || link.pathname !== '/' || link.search))
-        throw new Error('请输入电脑生成的配对链接。');
-      const endpoint = privateOrigin(link?.origin ?? origin);
-      const existing = findPairing(endpoint);
-      if (existing?.revoking && !await retryRemoval(existing))
-        throw new Error('等待这台电脑同步撤销旧配对，请稍后重试。');
-      if (existing && !existing.revoking)
-        throw new Error('这台电脑已经配对。可从连接卡片重连或移除配对。');
-      const invitation = link ? new URLSearchParams(link.hash.slice(1)).get('pair') : entered;
-      if (!invitation || !/^(?:[0-9]{6}|[A-F0-9]{64})$/.test(invitation))
-        throw new Error('请输入电脑显示的六位配对码，或粘贴配对链接。');
-      const response = await fetch(new URL('/device/v1/pair', endpoint), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ code: invitation, name: name.trim() }),
-        signal: AbortSignal.timeout(8000)
-      });
-      if (response.status === 401) throw new Error('配对码无效。请在电脑上生成新的配对码。');
-      if (!response.ok) throw new Error('这台电脑未接受当前页面的配对。');
-      const { token } = await response.json() as { token: string };
-      if (!/^[A-F0-9]{64}$/.test(token)) throw new Error('电脑返回的配对凭据无效。');
-      const added = { origin: endpoint, token };
-      try {
-        savePairing(added);
-      } catch {
-        void authenticatedPairRequest(added, 'remove').catch(() => {});
-        throw new Error('浏览器无法保存配对。请检查网站数据设置后重试。');
-      }
-      applyRecord(endpoint, added);
-      connect(added);
-      setOrigin(endpoint);
-      setCode('');
-      setAdding(false);
-      setFromQr(false);
-    } catch (error) {
-      setStatus(error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')
-        ? '无法连接电脑。请检查局域网地址和证书信任。'
-        : error instanceof Error ? error.message : '连接失败。');
-    } finally {
-      setPending(false);
-    }
-  }
-
   function toggleCamera(pair: Pair) {
     if (cameraStatus[pair.origin]?.active) {
       camera.current.stop(pair.origin, '摄像头共享已停止');
@@ -400,7 +353,7 @@ function App() {
       const current = findPairing(pair.origin);
       if (response.status === 401 && current?.token === pair.token && current.paused && !current.revoking) {
         forgetPairing(pair);
-        setStatus('配对已失效，请重新配对。');
+        setStatus('旧设备连接已失效，可通过服务加入频道。');
       }
     } catch {
       // Keep a disconnected pairing until the host confirms revocation.
@@ -417,7 +370,7 @@ function App() {
       const current = findPairing(pair.origin);
       if (current?.revoking && current.token === pair.token) {
         forgetPairing(pair);
-        setStatus('配对已移除。再次使用时，请重新配对。');
+        setStatus('旧设备连接已移除。');
       }
       return true;
     }).catch(() => false).finally(() => revocations.current.delete(pair.token));
@@ -543,18 +496,39 @@ function App() {
     else stopSound(pair, false);
   }
 
-  const showPairForm = adding || !pairs.length;
-  return <main>
+  function requestRefresh() {
+    const mediaActive = Object.values(cameraStatus).some(item => item.active) ||
+      Object.values(audioStatus).some(state => Object.values(state).some(item => item.active));
+    if (channel.joining || channel.number || mediaActive) setConfirmRefresh(true);
+    else void refresh();
+  }
+
+  return <main className="remote-shell">
     <header className="page-top">
       <h1 className="page-brand"><img src="/loch-logo.png" alt="" width="28" height="28" />Loch</h1>
-      {pairs.length > 0 && !adding && <Button label="添加电脑" onClick={() => {
-        setOrigin(location.origin);
-        setCode('');
-        setStatus('');
-        setAdding(true);
-      }} />}
+      <div className="remote-header-actions">
+        <Button label="刷新" onClick={requestRefresh} isDisabled={refreshing} />
+        <Button label={page !== 'settings' ? '设置' : channel.number ? '返回现场' : '返回加入页'} onClick={toggleSettings} />
+      </div>
     </header>
-    {pairs.length > 0 && <ul className="connections" aria-label="电脑连接">
+    {updateReady && <Card>
+      <div className="update-banner card-content">
+        <p role="status">Loch 有新版本可用。</p>
+        <Button label="更新并刷新" onClick={requestRefresh} isDisabled={refreshing} />
+      </div>
+    </Card>}
+    {refreshing && <p role="status">正在刷新…</p>}
+    {refreshError && <p role="alert">{refreshError}</p>}
+    <ChannelCamera camera={camera.current} page={page} name={deviceName} onNameChange={setDeviceName}
+      onConnectionChange={setChannel} />
+    {page === 'settings' && <div className="remote-narrow">
+      <RemoteSettings appearance={appearance} onAppearanceChange={setAppearance} name={deviceName}
+        onNameChange={setDeviceName} connection={channel} checkUpdate={() => void checkUpdate()}
+        checking={checking} checkMessage={updateReady ? '' : checkMessage} />
+    </div>}
+    {page === 'settings' && pairs.length > 0 && <section className="remote-narrow settings-legacy" aria-labelledby="legacy-heading">
+      <h2 id="legacy-heading">已有设备连接</h2>
+      <ul className="connections" aria-label="电脑连接">
       {pairs.map(item => {
         const state = connectionState[item.origin] ?? '已断开';
         const camera = cameraStatus[item.origin];
@@ -610,49 +584,32 @@ function App() {
           </>}
         </section></Card></li>;
       })}
-    </ul>}
-    {showPairForm && <Card>
-      <section className="card-content" aria-labelledby="pair-heading">
-        <h2 id="pair-heading">{fromQr ? '扫码配对' : '配对电脑'}</h2>
-        <p className="pair-scope">扫码或输入电脑显示的六位配对码。配对后，双方都可开启媒体，直到任一端移除配对。</p>
-        <form onSubmit={pair}>
-          <TextInput label="设备名称" value={name} onChange={setName} />
-          {fromQr ? <details className="manual-connection">
-            <summary>手动连接</summary>
-            <div className="pair-fields">
-              <TextInput label="电脑地址" value={origin} onChange={setOrigin} />
-              <TextInput label="配对码或链接" value={code} onChange={setCode} />
-            </div>
-          </details> : <div className="pair-fields">
-            <TextInput label="电脑地址" value={origin} onChange={setOrigin} />
-            <TextInput label="配对码或链接" value={code} onChange={setCode} />
-          </div>}
-          <div className="form-actions">
-            <Button type="submit" isDisabled={pending || !name.trim() || !code.trim()}
-              label={pending ? '正在配对' : fromQr ? '连接这台电脑' : '配对'} />
-            {pairs.length > 0 && <Button label="取消" isDisabled={pending} onClick={() => {
-              setAdding(false);
-              setFromQr(false);
-            }} />}
-          </div>
-        </form>
-      </section>
-    </Card>}
+      </ul>
+    </section>}
     {status && <p role="alert">{status}</p>}
     {records.some(pair => pair.revoking) && <p role="status">已在手机上移除配对。电脑可连接时会同步撤销。</p>}
+    <AlertDialog isOpen={confirmRefresh} onOpenChange={setConfirmRefresh}
+      title={updateReady ? '更新并刷新？' : '刷新页面？'}
+      description="刷新会断开当前频道，结束正在进行的共享和通话。可以在刷新后重新加入。"
+      cancelLabel="取消" actionLabel={updateReady ? '更新并刷新' : '刷新'}
+      onAction={() => { setConfirmRefresh(false); void refresh(); }}
+      width="min(400px, calc(100vw - 32px))" />
     <AlertDialog isOpen={removing !== null} onOpenChange={open => { if (!open) setRemoving(null); }}
-      title="移除配对？" description={`与 ${removing?.computerName ?? '这台电脑'} 的连接会结束。再次使用时，需要重新配对。`}
+      title="移除配对？" description={`与 ${removing?.computerName ?? '这台电脑'} 的连接会结束。再次共享可通过服务加入频道。`}
       cancelLabel="取消" actionLabel="移除配对" onAction={removePairing}
       width="min(400px, calc(100vw - 32px))" />
   </main>;
 }
 
+function ThemedApp() {
+  const [appearance, setAppearance] = useAppearance();
+  return <Theme theme={neutralTheme} mode={appearance}>
+    <App appearance={appearance} setAppearance={setAppearance} />
+  </Theme>;
+}
+
 createRoot(document.getElementById('root')!).render(
   <InternationalizationProvider locale="zh-CN" messages={{ 'zh-CN': zhCN }}>
-    <Theme theme={neutralTheme} mode="system"><App /></Theme>
+    <ThemedApp />
   </InternationalizationProvider>
 );
-
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(error => console.warn('无法缓存离线页面', error));
-}

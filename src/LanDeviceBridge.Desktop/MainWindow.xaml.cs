@@ -4,10 +4,9 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
 using QRCoder;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage.Streams;
 
@@ -19,26 +18,29 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherQueueTimer refresh;
     private readonly CameraPreview cameraPreview;
     private readonly WindowsAudio windowsAudio;
+    private readonly TrayIcon? tray;
+    private Task? shutdown;
     private BridgeHost? host;
     private BridgeOptions? options;
-    private Invitation? invitation;
-    private string? link;
-    private DateTimeOffset copiedUntil;
     private DeviceItem[] lastDevices = [];
     private ActiveTransfer[] lastTransfers = [];
     private Guid? selectedDevice;
+    private string? channelNumber;
+    private RemoteChannelCamera[] remoteCameras = [];
     private bool refreshingDevices;
     private bool closed;
     private bool voiceBusy;
     private bool soundBusy;
     private bool removeDialogOpen;
+    private bool paneBeforeExpand;
     private string? voiceError;
     private string? soundError;
 
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "Loch.ico"));
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Loch.ico");
+        AppWindow.SetIcon(iconPath);
         cameraPreview = new CameraPreview(PreviewSurface, PreviewStatus, PreviewMetrics, RotateButton);
         windowsAudio = new WindowsAudio((voice, message) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -47,11 +49,19 @@ public sealed partial class MainWindow : Window
             else soundError = $"无法采集电脑声音：{message}";
             RefreshAudio();
         }));
-        Workspace.RegisterPropertyChangedCallback(SplitView.IsPaneOpenProperty, (_, _) => UpdatePairButton());
         ConfigureChrome();
         refresh = DispatcherQueue.CreateTimer();
         refresh.Interval = TimeSpan.FromSeconds(1);
-        refresh.Tick += (_, _) => RefreshStatus();
+        refresh.Tick += (_, _) =>
+        {
+            RefreshStatus();
+            ScanServices();
+        };
+        tray = TrayIcon.TryCreate(WinRT.Interop.WindowNative.GetWindowHandle(this), iconPath,
+            () => DispatcherQueue.TryEnqueue(ShowFromTray),
+            () => DispatcherQueue.TryEnqueue(ExitFromTray),
+            () => DispatcherQueue.TryEnqueue(() => { if (!closed) AppWindow.Show(false); }));
+        AppWindow.Closing += CloseToTray;
         Closed += OnClosed;
     }
 
@@ -71,7 +81,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateCaptionInset()
     {
-        if (!ExtendsContentIntoTitleBar)
+        if (closed || !ExtendsContentIntoTitleBar)
             return;
         var scale = ContentRoot.XamlRoot?.RasterizationScale ?? 1;
         var rightInset = AppWindow.TitleBar.RightInset / scale;
@@ -92,24 +102,82 @@ public sealed partial class MainWindow : Window
 
     private void RotatePreview(object sender, RoutedEventArgs args) => cameraPreview.Rotate();
 
+    private void ExpandPreview(object sender, RoutedEventArgs args)
+    {
+        if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+        {
+            AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            Workspace.IsPaneOpen = paneBeforeExpand;
+            ExpandPreviewButton.Content = "放大";
+        }
+        else
+        {
+            paneBeforeExpand = Workspace.IsPaneOpen;
+            Workspace.IsPaneOpen = false;
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            ExpandPreviewButton.Content = "还原";
+        }
+    }
+
+    private void WorkbenchKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key != Windows.System.VirtualKey.Escape || AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
+            return;
+        args.Handled = true;
+        ExpandPreview(sender, args);
+    }
+
+    private void ChannelNumberKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (args.Key == Windows.System.VirtualKey.Enter && ChannelButton.IsEnabled)
+        {
+            args.Handled = true;
+            JoinChannel(sender, args);
+        }
+    }
+
+    private void JoinChannel(object sender, RoutedEventArgs args)
+    {
+        if (selectedService is null) return;
+        var number = CollaborationChannels.NormalizeNumber(ChannelNumberInput.Text);
+        if (number is null)
+        {
+            ChannelStatus.Text = "请输入 1 至 12 位数字。";
+            return;
+        }
+        SelectChannel(number);
+        ChannelFlyout.Hide();
+    }
+
+    private void LeaveChannel(object sender, RoutedEventArgs args)
+    {
+        SelectChannel(null);
+        ChannelFlyout.Hide();
+    }
+
+    private void SelectChannel(string? number)
+    {
+        ChannelStatus.Text = number is null ? string.Empty : $"频道 {number}";
+        if (channelNumber == number) return;
+
+        CancelServiceScan();
+        remoteCameras = [];
+        channelNumber = number;
+        selectedDevice = null;
+        cameraPreview.Stop();
+        SaveSession();
+        RefreshServiceControls();
+        RefreshStatus();
+        ScanServices();
+    }
+
     private void ToggleCamera(object sender, RoutedEventArgs args)
     {
-        if (host is not { } running || Devices.SelectedItem is not DeviceItem item) return;
+        if (host is not { } running || Devices.SelectedItem is not DeviceItem { IsPaired: true } item) return;
         var device = item.Device.Id;
         var camera = running.GetMediaStatus(device, MediaKind.Camera);
         running.ControlMedia(device, MediaKind.Camera, !item.Sharing && !InProgress(camera));
         RefreshPreview();
-    }
-
-    private void MediaTabChanged(object sender, SelectionChangedEventArgs args)
-    {
-        if (CapturePanel is null || VoicePanel is null || SoundPanel is null)
-            return;
-
-        var index = MediaTabs.SelectedIndex;
-        CapturePanel.Visibility = index <= 0 ? Visibility.Visible : Visibility.Collapsed;
-        VoicePanel.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-        SoundPanel.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void ToggleVoice(object sender, RoutedEventArgs args)
@@ -182,7 +250,7 @@ public sealed partial class MainWindow : Window
 
     private async void OnDeviceMediaChanged(BridgeHost running, DeviceMediaChange change)
     {
-        if (closed || !running.IsMediaSessionActive(change)) return;
+        if (closed || host != running || !running.IsMediaSessionActive(change)) return;
         try
         {
             if (change.Kind == MediaKind.Voice && change.State == MediaState.Active &&
@@ -245,7 +313,7 @@ public sealed partial class MainWindow : Window
             : online ? "在手机页面点「共享麦克风」。" : "请选择在线设备。");
         VoiceMeter.Visibility = hasVoice ? Visibility.Visible : Visibility.Collapsed;
         VoiceMeter.Value = voiceSignal.Level;
-        SoundButton.IsEnabled = !soundBusy && online;
+        SoundButton.IsEnabled = !soundBusy && online && item?.IsPaired == true;
         SoundButton.Content = sharingSound ? "停止共享声音" : "共享电脑声音";
         SoundStatus.Text = soundError ?? (sharingSound
             ? audio!.SoundListeners(device) > 0 ? $"手机正在收听 · {SignalText(soundSignal)}"
@@ -264,12 +332,12 @@ public sealed partial class MainWindow : Window
     private void RefreshActiveTransfers()
     {
         var transfers = new List<ActiveTransfer>();
-        foreach (var item in lastDevices)
+        foreach (var device in host?.Devices.Snapshot() ?? [])
         {
-            if (windowsAudio.IsMonitoring(item.Device.Id))
-                transfers.Add(new(item.Device.Id, item.Name, true));
-            if (host?.Audio.IsSoundAllowed(item.Device.Id) == true)
-                transfers.Add(new(item.Device.Id, item.Name, false));
+            if (windowsAudio.IsMonitoring(device.Id))
+                transfers.Add(new(device.Id, device.Name, true));
+            if (host?.Audio.IsSoundAllowed(device.Id) == true)
+                transfers.Add(new(device.Id, device.Name, false));
         }
         if (lastTransfers.SequenceEqual(transfers))
             return;
@@ -317,15 +385,9 @@ public sealed partial class MainWindow : Window
         var disconnect = (MenuFlyoutItem)flyout.Items[0];
         var remove = (MenuFlyoutItem)flyout.Items[1];
         disconnect.Tag = item?.Device.Id;
-        disconnect.IsEnabled = item?.Device.Online == true;
+        disconnect.IsEnabled = item is { IsPaired: true, Device.Online: true };
         remove.Tag = item;
-        remove.IsEnabled = item is not null;
-    }
-
-    private void OpenRowMenu(object sender, RoutedEventArgs args)
-    {
-        if (sender is Button button && VisualTreeHelper.GetParent(button) is Grid row)
-            row.ContextFlyout?.ShowAt(button);
+        remove.IsEnabled = item?.IsPaired == true;
     }
 
     private void DisconnectDevice(object sender, RoutedEventArgs args)
@@ -383,14 +445,7 @@ public sealed partial class MainWindow : Window
         StartError.IsOpen = true;
     }
 
-    private void UpdatePairButton()
-    {
-        PairFromPreview.Visibility = !Workspace.IsPaneOpen && lastDevices.Length == 0
-            ? Visibility.Visible : Visibility.Collapsed;
-        PairFromPreview.IsEnabled = GenerateButton.IsEnabled;
-    }
-
-    private async void Start(object sender, RoutedEventArgs args)
+    private void Start(object sender, RoutedEventArgs args)
     {
         ContentRoot.Loaded -= Start;
         try
@@ -401,23 +456,16 @@ public sealed partial class MainWindow : Window
                 Math.Min((int)Math.Round(1080 * scale), workArea.Width),
                 Math.Min((int)Math.Round(720 * scale), workArea.Height)));
             options = BridgeOptions.FromEnvironment();
-            var started = await BridgeHost.StartAsync(options);
-            if (closed)
-            {
-                await started.DisposeAsync();
-                return;
-            }
-
-            host = started;
-            started.MediaChanged += change =>
-                DispatcherQueue.TryEnqueue(() => OnDeviceMediaChanged(started, change));
-            ServiceStatus.Text = options.LanOrigin;
-            GenerateButton.IsEnabled = true;
+            var session = DesktopSession.Load(options.PairingStore);
+            terminalToken = session.TerminalToken ?? Convert.ToHexString(
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            preferredService = session.ServiceId;
+            channelNumber = session.Channel;
+            ChannelNumberInput.Text = channelNumber ?? string.Empty;
             refresh.Start();
-            if (started.Devices.Snapshot().Length == 0)
-                await NewInvitationAsync();
-            else
-                RefreshStatus();
+            RefreshServiceControls();
+            RefreshStatus();
+            ScanServices();
         }
         catch (Exception error)
         {
@@ -427,82 +475,43 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void Generate(object sender, RoutedEventArgs args)
+    private static async Task<BitmapImage> CreateQrAsync(string url)
     {
-        Workspace.IsPaneOpen = true;
-        await NewInvitationAsync();
-    }
+        using var data = QRCodeGenerator.GenerateQrCode(url, QRCodeGenerator.ECCLevel.M);
+        using var code = new PngByteQRCode(data);
+        using var stream = new InMemoryRandomAccessStream();
+        using var writer = new DataWriter(stream);
+        writer.WriteBytes(code.GetGraphic(4));
+        await writer.StoreAsync();
+        writer.DetachStream();
+        stream.Seek(0);
 
-    private async Task NewInvitationAsync()
-    {
-        if (host is null || options is null || !GenerateButton.IsEnabled)
-            return;
-
-        GenerateButton.IsEnabled = false;
-        UpdatePairButton();
-        try
-        {
-            invitation = host.Devices.Invite();
-            copiedUntil = default;
-            link = options.LanOrigin + "/#pair=" + invitation.Code;
-            using var data = QRCodeGenerator.GenerateQrCode(link, QRCodeGenerator.ECCLevel.M);
-            using var code = new PngByteQRCode(data);
-            using var stream = new InMemoryRandomAccessStream();
-            using var writer = new DataWriter(stream);
-            writer.WriteBytes(code.GetGraphic(4));
-            await writer.StoreAsync();
-            writer.DetachStream();
-            stream.Seek(0);
-
-            var image = new BitmapImage();
-            await image.SetSourceAsync(stream);
-            PairingImage.Source = image;
-            RefreshStatus();
-        }
-        catch (Exception error)
-        {
-            InvitationStatus.Text = error.Message;
-            PairingPanel.Visibility = Visibility.Visible;
-        }
-        finally
-        {
-            GenerateButton.IsEnabled = true;
-            UpdatePairButton();
-        }
+        var image = new BitmapImage();
+        await image.SetSourceAsync(stream);
+        return image;
     }
 
     private void RefreshStatus()
     {
-        if (host is not { } running)
-            return;
+        if (closed) return;
+        RefreshCallConnection();
+        var running = IsLocalServiceSelected ? host : null;
 
-        var now = DateTimeOffset.UtcNow;
-        var valid = invitation is not null && running.Devices.IsActive(invitation);
-        var expired = invitation is not null && invitation.Expires <= now;
-        var tooManyAttempts = invitation is not null && running.Devices.IsAwaitingRegeneration(invitation);
-        if (!valid && !expired && !tooManyAttempts)
-        {
-            invitation = null;
-            link = null;
-        }
-        CopyButton.IsEnabled = valid;
-        CopyButton.Visibility = valid ? Visibility.Visible : Visibility.Collapsed;
-        PairingCode.Visibility = valid ? Visibility.Visible : Visibility.Collapsed;
-        ShortCode.Visibility = valid ? Visibility.Visible : Visibility.Collapsed;
-        RenewButton.Visibility = expired || tooManyAttempts ? Visibility.Visible : Visibility.Collapsed;
-        PairingPanel.Visibility = valid || expired || tooManyAttempts ? Visibility.Visible : Visibility.Collapsed;
-        if (valid)
-        {
-            var seconds = (int)Math.Ceiling((invitation!.Expires - now).TotalSeconds);
-            ShortCode.Text = invitation.Code;
-            InvitationStatus.Text = now < copiedUntil ? "配对链接已复制" : $"配对码还有 {Math.Max(0, seconds)} 秒有效";
-        }
-        else if (tooManyAttempts) InvitationStatus.Text = "输入错误次数过多，请重新生成配对码";
-        else if (expired) InvitationStatus.Text = "配对码已过期";
+        DeviceItem[] devices;
+        if (channelNumber is { } number && running is not null)
+            devices = running.GetChannelCameras(number).Select(device => new DeviceItem(
+                new DeviceStatus(device.Id, device.Name, Online: true), device.VideoActive,
+                IsPaired: false, CallAvailable: device.CallAvailable)).ToArray();
+        else if (channelNumber is not null && selectedService is not null)
+            devices = remoteCameras.Select(remote => new DeviceItem(
+                new DeviceStatus(remote.Camera.Id, remote.Camera.Name, Online: true),
+                remote.Camera.VideoActive, IsPaired: false, Remote: remote, CallAvailable: remote.Camera.CallAvailable)).ToArray();
+        else if (running is not null)
+            devices = running.Devices.Snapshot().Select(device =>
+                new DeviceItem(device, device.Online && running.HasVideoSource(device.Id))).ToArray();
+        else
+            devices = [];
 
-        var devices = running.Devices.Snapshot()
-            .Select(device => new DeviceItem(device, device.Online && running.HasVideoSource(device.Id)))
-            .ToArray();
         if (!lastDevices.SequenceEqual(devices))
         {
             lastDevices = devices;
@@ -514,6 +523,7 @@ public sealed partial class MainWindow : Window
                     ?? devices.FirstOrDefault(item => item.Sharing)
                     ?? devices.FirstOrDefault(item => item.Device.Online)
                     ?? devices.FirstOrDefault();
+                selectedDevice = (Devices.SelectedItem as DeviceItem)?.Device.Id;
             }
             finally
             {
@@ -521,12 +531,16 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        EmptyState.Text = selectedService is null
+            ? preferredService is null ? "请选择 Loch 服务" : "等待所选服务恢复"
+            : channelNumber is not null ? "频道内暂无现场设备"
+            : "输入频道号加入";
         EmptyState.Visibility = devices.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         OnlineCount.Text = $"{devices.Count(item => item.Device.Online)} 台在线";
-        UpdatePairButton();
         RefreshCurrentDevice();
         RefreshPreview();
         RefreshAudio();
+        RefreshCallControls();
         ReleaseUnusedAudio();
     }
 
@@ -541,6 +555,7 @@ public sealed partial class MainWindow : Window
         RefreshCurrentDevice();
         RefreshPreview();
         RefreshAudio();
+        RefreshCallControls();
         if (Workspace.DisplayMode == SplitViewDisplayMode.Overlay && selectedDevice is not null)
             Workspace.IsPaneOpen = false;
     }
@@ -548,11 +563,17 @@ public sealed partial class MainWindow : Window
     private void RefreshCurrentDevice()
     {
         var item = Devices.SelectedItem as DeviceItem;
-        CurrentDeviceName.Text = item?.Name ?? "未选择设备";
-        CurrentDeviceStatus.Text = item is null ? "从设备侧栏添加或选择设备"
-            : item.Device.Online ? "已连接" : "已断开 · 可从设备页面重连";
+        CurrentDeviceName.Text = item?.Name ?? "现场画面";
+        CurrentDeviceStatus.Text = (item, channelNumber) switch
+        {
+            (null, null) => "选择服务并加入频道",
+            (null, _) => "等待频道内的现场设备",
+            (_, { }) => item.Status,
+            _ => item.Device.Online ? "已连接" : "已断开 · 可从设备页面重连",
+        };
+        LegacyDeviceButton.Visibility = item?.IsPaired == true ? Visibility.Visible : Visibility.Collapsed;
         CurrentDeviceMenu.DataContext = item;
-        CurrentDeviceMenu.IsEnabled = item is not null;
+        CurrentDeviceMenu.IsEnabled = item?.IsPaired == true;
     }
 
     private void RefreshPreview()
@@ -562,45 +583,78 @@ public sealed partial class MainWindow : Window
         CameraButton.IsEnabled = item?.Device.Online == true && camera.Available;
         CameraButton.Content = item?.Sharing == true || InProgress(camera) ? "停止手机摄像头" : "开启手机摄像头";
         var quality = (item?.Device.Quality ?? CameraQuality.Standard).ToString();
-        QualityPicker.IsEnabled = item is not null;
+        QualityPicker.IsEnabled = item?.IsPaired == true;
+        QualityPicker.Visibility = item?.IsPaired == true ? Visibility.Visible : Visibility.Collapsed;
         QualityPicker.SelectedItem = QualityPicker.Items.OfType<ComboBoxItem>()
             .First(option => Equals(option.Tag, quality));
         if (item?.Sharing == true)
         {
             PreviewPrompt.Text = "正在等待摄像头画面。";
-            cameraPreview.Select(host, item.Device);
+            cameraPreview.Select(host, item.Device, item.Remote);
             return;
         }
 
         cameraPreview.Select(host, null);
-        PreviewStatus.Text = item is null ? "尚无可预览设备" : !item.Device.Online ? "设备已断开"
+        PreviewStatus.Text = item is null ? "暂无画面" : !item.Device.Online ? "设备已断开"
             : camera.State == MediaState.Starting ? "正在开启手机摄像头…"
             : camera.State == MediaState.ActionRequired ? "请在手机上允许使用摄像头。"
             : camera.State == MediaState.Failed ? "摄像头开启失败，可重试。" : "尚未共享摄像头";
         PreviewPrompt.Text = item is null
-            ? "添加设备后，可在这里查看摄像头画面。"
+            ? selectedService is null ? "选择 Loch 服务后加入频道。"
+                : channelNumber is null ? "加入频道后，可查看现场共享的画面。"
+                : "等待现场设备加入频道并共享摄像头。"
             : item.Device.Online
-                ? camera.Available ? "从任一端开启摄像头后，画面会显示在这里。" : "在这台设备的 Web 页面点「共享摄像头」。"
+                ? item.IsPaired ? "在手机上开启摄像头后，画面会显示在这里。" : "等待现场共享摄像头。"
                 : "打开这台设备的 Web 页面并重新连接。";
     }
 
-    private void CopyLink(object sender, RoutedEventArgs args)
+    private void CloseToTray(AppWindow sender, AppWindowClosingEventArgs args)
     {
-        if (link is null || invitation is null || host?.Devices.IsActive(invitation) != true)
-            return;
+        if (closed || tray?.IsRegistered != true) return;
+        args.Cancel = true;
+        sender.Hide();
+    }
 
-        var data = new DataPackage();
-        data.SetText(link);
-        Clipboard.SetContent(data);
-        copiedUntil = DateTimeOffset.UtcNow.AddSeconds(3);
-        InvitationStatus.Text = "配对链接已复制";
+    private void ShowFromTray()
+    {
+        if (closed) return;
+        if (AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
+            presenter.Restore();
+        AppWindow.Show();
+        Activate();
+    }
+
+    private async void ExitFromTray()
+    {
+        if (closed) return;
+        try { await ShutdownAsync(); }
+        catch (Exception error) { System.Diagnostics.Trace.TraceError("Loch shutdown failed: {0}", error.Message); }
+        finally
+        {
+            tray?.Dispose();
+            Application.Current.Exit();
+        }
     }
 
     private async void OnClosed(object sender, WindowEventArgs args)
     {
+        tray?.Dispose();
+        try { await ShutdownAsync(); }
+        catch (Exception error) { System.Diagnostics.Trace.TraceError("Loch shutdown failed: {0}", error.Message); }
+    }
+
+    private Task ShutdownAsync() => shutdown ??= DisposeServicesAsync();
+
+    private async Task DisposeServicesAsync()
+    {
         closed = true;
         refresh.Stop();
+        CancelServiceScan();
+        var callWorker = callLink?.Worker;
+        CloseCallLink();
         cameraPreview.Stop();
+        if (callWorker is not null) await callWorker;
+        if (localServiceTransition is { } transition) await transition;
         try { await windowsAudio.DisposeAsync(); }
         finally
         {
@@ -609,10 +663,11 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    public sealed record DeviceItem(DeviceStatus Device, bool Sharing)
+    public sealed record DeviceItem(DeviceStatus Device, bool Sharing, bool IsPaired = true,
+        RemoteChannelCamera? Remote = null, bool CallAvailable = false)
     {
         public string Name => Device.Name;
-        public string Status => Sharing ? "共享中" : Device.Online ? "在线" : "离线";
+        public string Status => Sharing ? "共享中" : Device.Online ? "在线 · 未共享" : "离线";
     }
 
     public sealed record ActiveTransfer(Guid Device, string Name, bool IsVoice)

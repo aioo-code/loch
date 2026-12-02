@@ -21,14 +21,14 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
     private string? frameSize;
     private int slowSamples;
 
-    internal void Select(BridgeHost? host, DeviceStatus? device)
+    internal void Select(BridgeHost? host, DeviceStatus? device, RemoteChannelCamera? remote = null)
     {
         if (selected == device?.Id)
             return;
 
         Stop();
         selected = device?.Id;
-        if (host is null || device is null)
+        if (device is null || host is null && remote is null)
         {
             HidePreview();
             status.Text = "等待 Web 设备共享摄像头。";
@@ -38,11 +38,14 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
         var current = new CancellationTokenSource();
         watching = current;
         stream = Guid.NewGuid().ToString("N");
-        previewHost = host;
-        requestKeyframe = () => host.RequestVideoKeyframe(device.Id);
+        if (remote is null && host is not null)
+        {
+            previewHost = host;
+            requestKeyframe = () => host.RequestVideoKeyframe(device.Id);
+        }
         status.Text = "等待首帧…";
         surface.Visibility = Visibility.Visible;
-        _ = WatchAsync(host, device, current, stream);
+        _ = WatchAsync(host, device, remote, current, stream);
     }
 
     internal void Stop()
@@ -84,14 +87,17 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
         Post(new { type = "rotate", stream, turns });
     }
 
-    private async Task WatchAsync(BridgeHost host, DeviceStatus device, CancellationTokenSource current, string id)
+    private async Task WatchAsync(BridgeHost? host, DeviceStatus device, RemoteChannelCamera? remote,
+        CancellationTokenSource current, string id)
     {
         try
         {
             initialize ??= InitializeAsync();
             await initialize.WaitAsync(current.Token);
             Post(new { type = "reset", stream = id, turns = orientations.GetValueOrDefault(device.Id) });
-            await foreach (var frame in host.ReadVideoFramesAsync(device.Id, current.Token))
+            var frames = remote is null ? host!.ReadVideoFramesAsync(device.Id, current.Token)
+                : remote.ReadFramesAsync(current.Token);
+            await foreach (var frame in frames)
             {
                 var processed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 frameProcessed = processed;

@@ -61,9 +61,9 @@ def wait_for_host(process, origin, tls, logfile):
     raise RuntimeError(logfile.read_text(encoding="utf-8", errors="replace")) from last_error
 
 
-def browser_certificate_pin(port):
+def browser_certificate_pin(port, address="127.0.0.1"):
     openssl = Path(os.environ["ProgramFiles"]) / "Git/usr/bin/openssl.exe"
-    cert = ssl.get_server_certificate(("127.0.0.1", port)).encode()
+    cert = ssl.get_server_certificate((address, port)).encode()
     public_key = subprocess.check_output([str(openssl), "x509", "-pubkey", "-noout"], input=cert)
     der = subprocess.check_output([str(openssl), "pkey", "-pubin", "-outform", "DER"], input=public_key)
     return base64.b64encode(hashlib.sha256(der).digest()).decode()
@@ -219,12 +219,21 @@ def run(check_video=False):
                     if response.url.endswith("/device/v1/pair") else None)
             page.on("console", lambda message: print("Browser console:", message.text)
                     if message.type == "error" else None)
-            page.goto(a_origin + "/#pair=" + a_code)
+            def load_existing_device(page, origin, code, name):
+                grant = call(origin + "/device/v1/pair",
+                    payload={"code": code, "name": name},
+                    headers={"Origin": a_origin, "Content-Type": "application/json"}, tls=tls)
+                page.evaluate("""pair => localStorage.setItem('loch:pairing:' + pair.origin, JSON.stringify(pair))""",
+                    {"origin": origin, "token": grant["token"]})
+                page.reload()
+
+            page.goto(a_origin + "/join")
             assert page.evaluate("window.isSecureContext")
-            expect(page.get_by_label("配对码或链接")).to_be_hidden()
-            expect(page.get_by_label("配对码或链接")).to_have_value(a_code)
-            page.get_by_label("设备名称").fill("测试 Web A")
-            page.get_by_role("button", name="连接这台电脑", exact=True).click()
+            expect(page.get_by_role("heading", name="加入频道")).to_be_visible()
+            expect(page.get_by_label("配对码或链接")).to_have_count(0)
+            page.get_by_role("button", name="设置", exact=True).click()
+            expect(page).to_have_url(a_origin + "/settings")
+            load_existing_device(page, a_origin, a_code, "测试 Web A")
             try:
                 expect(page.get_by_text("已连接", exact=True)).to_have_count(1)
             except AssertionError:
@@ -254,16 +263,12 @@ def run(check_video=False):
             expect(page.get_by_role("heading", name="配对电脑")).to_have_count(0)
             expect(page.get_by_role("button", name="收听电脑声音")).to_be_disabled()
             expect(page.get_by_text("等待电脑开启声音共享")).to_be_visible()
-            page.get_by_role("button", name="添加电脑").click()
-            page.get_by_label("电脑地址").fill(b_origin)
-            page.get_by_label("配对码或链接").fill(b_code)
-            page.get_by_role("button", name="配对", exact=True).click()
+            load_existing_device(page, b_origin, b_code, "测试 Web A")
             expect(page.get_by_text("已连接", exact=True)).to_have_count(2)
 
             sibling = sibling_browser.new_page()
-            sibling.goto(a_origin + "/#pair=" + invite(a_local))
-            sibling.get_by_label("设备名称").fill("测试 Web B")
-            sibling.get_by_role("button", name="连接这台电脑", exact=True).click()
+            sibling.goto(a_origin + "/settings")
+            load_existing_device(sibling, a_origin, invite(a_local), "测试 Web B")
             expect(sibling.get_by_text("已连接", exact=True)).to_have_count(1)
 
             a_devices = call(a_local + "devices", headers=admin)
@@ -311,7 +316,8 @@ def run(check_video=False):
                     for capture in pending:
                         decode_frame(page, capture.result())
                 page.screenshot(path=str(work / "camera-390.png"))
-                page.get_by_role("button", name="停止共享摄像头", exact=True).nth(0).click()
+                first_host = page.locator(".connection-card").filter(has_text=a_origin)
+                first_host.get_by_role("button", name="停止共享摄像头", exact=True).click()
                 expect(page.get_by_text("摄像头共享中", exact=True)).to_have_count(1)
                 decode_frame(page, record_video(program, work, b_api, b_id, "remaining-host", env))
                 page.get_by_role("button", name="停止共享摄像头", exact=True).click()
@@ -382,7 +388,7 @@ def run(check_video=False):
             card.get_by_role("button", name="移除配对").click()
             dialog.get_by_role("button", name="移除配对").click()
             expect(card).to_have_count(0)
-            expect(page.get_by_text("配对已移除。再次使用时，请重新配对。", exact=True)).to_be_visible()
+            expect(page.get_by_text("旧设备连接已移除。", exact=True)).to_be_visible()
             assert call(b_local + "devices", headers=admin) == []
             host_b.terminate()
             host_b.wait(timeout=10)
@@ -394,7 +400,7 @@ def run(check_video=False):
             context.close()
             context = open_phone()
             page = context.pages[0]
-            page.goto(a_origin + "/")
+            page.goto(a_origin + "/settings")
             card_a = page.locator(".connection-card").filter(has_text=a_origin)
             expect(card_a.get_by_text("已连接", exact=True)).to_be_visible()
             expect(card_a.get_by_role("slider", name="手机收听音量")).to_have_attribute("aria-valuenow", "400")
@@ -411,7 +417,7 @@ def run(check_video=False):
             context.close()
             context = open_phone()
             page = context.pages[0]
-            page.goto(a_origin + "/")
+            page.goto(a_origin + "/settings")
             expect(page.get_by_text(notice, exact=True)).to_be_visible()
             host_a = start(stack, "host-a", a_port, a_api, a_origin)
             expect(page.get_by_text(notice, exact=True)).to_have_count(0, timeout=14000)

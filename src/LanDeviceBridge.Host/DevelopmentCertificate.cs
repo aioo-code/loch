@@ -34,6 +34,8 @@ public static class DevelopmentCertificate
         server.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         server.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(
             new OidCollection { new("1.3.6.1.5.5.7.3.1") }, false));
+        server.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(
+            issuer, includeKeyIdentifier: true, includeIssuerAndSerial: false));
 
         using var publicCertificate = server.Create(issuer, now.AddMinutes(-5), now.AddDays(7),
             RandomNumberGenerator.GetBytes(16));

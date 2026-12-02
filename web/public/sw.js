@@ -1,16 +1,23 @@
 const prefix = 'lan-device-bridge-';
 const cacheName = prefix + '__BUILD_HASH__';
-const shell = ['/', '/app.js', '/app.css', '/app.webmanifest', '/loch-logo.png',
+const shell = ['/', '/pwa/app.js', '/pwa/app.css', '/app.webmanifest', '/loch-logo.png',
   '/loch-icon-192.png', '/loch-icon-512.png', '/audio-worklet.js'];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(cacheName).then(cache =>
+    cache.addAll(shell.map(path => new Request(path, { cache: 'reload' })))));
+});
+
+self.addEventListener('message', event => {
+  if (event.data === 'activate-loch-update') event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(caches.keys().then(keys => Promise.all(
-    keys.filter(key => key.startsWith(prefix) && key !== cacheName).map(key => caches.delete(key))
-  )));
+  event.waitUntil((async () => {
+    const previous = (await caches.keys()).filter(key => key.startsWith(prefix) && key !== cacheName);
+    await Promise.all(previous.map(key => caches.delete(key)));
+    await self.clients.claim();
+  })());
 });
 
 self.addEventListener('fetch', event => {
@@ -18,8 +25,13 @@ self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin ||
       (event.request.mode !== 'navigate' && !shell.includes(url.pathname))) return;
 
-  event.respondWith(caches.open(cacheName).then(async cache => {
-    const resource = event.request.mode === 'navigate' ? '/' : url.pathname;
-    return (await cache.match(resource)) ?? fetch(event.request);
-  }));
+  if (event.request.mode === 'navigate') {
+    event.respondWith(fetch(event.request).catch(async () => {
+      const cache = await caches.open(cacheName);
+      return (await cache.match('/')) ?? Response.error();
+    }));
+    return;
+  }
+  event.respondWith(caches.open(cacheName).then(async cache =>
+    (await cache.match(url.pathname)) ?? fetch(event.request)));
 });

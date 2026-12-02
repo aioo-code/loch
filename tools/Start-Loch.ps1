@@ -97,11 +97,14 @@ $leaf = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
     $environment.BRIDGE_CERTIFICATE, $password, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
 try {
     if ($leaf.NotAfter -le [DateTime]::Now) {
-        throw 'The local certificate has expired. Run with -RenewCertificate and trust the new root on the phone.'
+        if ($PrepareOnly) {
+            throw 'The local certificate has expired. Run with -RenewCertificate and trust the new root on the phone.'
+        }
+        Write-Warning 'This device can join another Loch service. To start a local service, renew its certificate with -RenewCertificate.'
     }
 } finally { $leaf.Dispose() }
 
-Write-Host "Loch URL: https://${Address}:$LanPort"
+Write-Host "Local service URL after enabling it in Loch: https://${Address}:$LanPort"
 Write-Host "Public certificate for the phone: $(Join-Path $certificateDirectory 'bridge-root.cer')"
 if (!$PrepareOnly) {
     $process = [Diagnostics.Process]::Start((New-LochProcess $desktop))

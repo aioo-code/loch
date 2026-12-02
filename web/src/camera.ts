@@ -6,6 +6,7 @@ const profiles = {
   High: { longSide: 1920, shortSide: 1080, frameRate: 30, maxBitrate: 8_000_000, startKbps: 2200 }
 };
 export type CameraQuality = keyof typeof profiles;
+export type CameraFacing = 'environment' | 'user';
 
 export function isCameraQuality(quality: unknown): quality is CameraQuality {
   return typeof quality === 'string' && Object.hasOwn(profiles, quality);
@@ -30,7 +31,12 @@ export class CameraSharing {
   private camera?: Promise<MediaStream>;
   private readonly shares = new Map<string, Share>();
 
-  async start(origin: string, socket: WebSocket, quality: CameraQuality, diagnostics: boolean, notify: Share['notify']) {
+  canSwitchCamera(origin: string) {
+    return this.shares.size === 0 || (this.shares.size === 1 && this.shares.has(origin));
+  }
+
+  async start(origin: string, socket: WebSocket, quality: CameraQuality, diagnostics: boolean, notify: Share['notify'],
+    preview?: { facing: CameraFacing; onStream: (stream: MediaStream) => void }) {
     if (this.shares.has(origin) || socket.readyState !== WebSocket.OPEN) return;
 
     const share: Share = {
@@ -40,7 +46,7 @@ export class CameraSharing {
     this.shares.set(origin, share);
     notify({ active: true, text: '正在准备摄像头…' });
     try {
-      const stream = await this.capture();
+      const stream = await this.capture(preview?.facing);
       if (share.abort.signal.aborted) return;
 
       const codecs = RTCRtpSender.getCapabilities('video')?.codecs.filter(codec =>
@@ -52,6 +58,7 @@ export class CameraSharing {
       const track = stream.getVideoTracks()[0];
       if (!track || track.readyState !== 'live') throw new Error('摄像头未能启动。');
 
+      preview?.onStream(stream);
       track.contentHint = 'detail';
       const transceiver = peer.addTransceiver(track, {
         direction: 'sendonly', streams: [stream], sendEncodings: [encoding(track, share.quality)]
@@ -142,23 +149,25 @@ export class CameraSharing {
       share.socket.send(JSON.stringify({ type: 'video-stop', id: share.id }));
     }
 
+    let released: Promise<void> | undefined;
     if (this.shares.size === 0) {
       const oldCamera = this.camera;
       this.camera = undefined;
-      void oldCamera?.then(stream => stream.getTracks().forEach(track => track.stop()), () => {});
+      released = oldCamera?.then(stream => stream.getTracks().forEach(track => track.stop()), () => {});
     }
     share.notify({ active: false, text, error, actionRequired });
+    return released;
   }
 
   stopAll(text = '') {
     for (const origin of this.shares.keys()) this.stop(origin, text);
   }
 
-  private capture() {
+  private capture(facing: CameraFacing = 'environment') {
     if (!this.camera) {
       const pending = navigator.mediaDevices.getUserMedia({
         video: {
-          facingMode: { ideal: 'environment' },
+          facingMode: { ideal: facing },
           width: { ideal: profiles.High.longSide },
           height: { ideal: profiles.High.shortSide },
           frameRate: { ideal: profiles.High.frameRate, max: profiles.High.frameRate }

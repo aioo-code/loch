@@ -1,9 +1,62 @@
 body { margin: 0; }
-main { display: grid; gap: 16px; max-width: 36rem; margin: 0 auto; padding: 16px; }
+main { display: grid; gap: 16px; max-width: 72rem; margin: 0 auto; padding: 16px; }
+.remote-shell {
+  padding-block: max(8px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-bottom));
+  padding-inline: max(12px, env(safe-area-inset-left)) max(12px, env(safe-area-inset-right));
+  --remote-line: color-mix(in srgb, currentColor 18%, transparent);
+}
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 1.5rem; line-height: 1.2; }
 h2 { font-size: 1.0625rem; }
 h3 { font-size: .9375rem; }
+.page-top { padding-block: 4px 12px; border-block-end: 1px solid var(--remote-line); }
+.remote-header-actions { display: flex; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.remote-narrow { width: min(100%, 32rem); margin-inline: auto; }
+.remote-join h2, .remote-settings h2, .remote-channel h2 { font-size: 1.375rem; }
+.remote-join .remote-secondary, .remote-channel-header .remote-secondary { margin-top: 4px; }
+.remote-secondary { color: color-mix(in srgb, currentColor 76%, transparent); font-size: .875rem; overflow-wrap: anywhere; }
+.join-actions button[type="submit"] { flex: 1; }
+.settings-group {
+  display: grid; min-width: 0; gap: 12px; padding-top: 12px;
+  border-block-start: 1px solid var(--remote-line);
+}
+.settings-version, .remote-channel-header, .remote-camera-tools {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.remote-select { display: grid; gap: 6px; font-size: .875rem; }
+.remote-select select {
+  color: CanvasText; background: Canvas; border: 1px solid var(--remote-line); border-radius: 6px;
+  min-height: 44px; padding: 6px 10px; font: inherit; font-size: 1rem;
+}
+.settings-legacy { display: grid; gap: 10px; padding-block-start: 4px; }
+.remote-channel, .remote-camera, .remote-field, .remote-share, .remote-expanded { display: grid; gap: 12px; min-width: 0; }
+.remote-channel[hidden] { display: none; }
+.remote-channel-header > div { min-width: 0; overflow-wrap: anywhere; }
+.remote-connected {
+  color: color-mix(in srgb, currentColor 78%, transparent); font-size: .875rem;
+  display: inline-flex; align-items: center; gap: 6px;
+}
+.remote-connected::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.remote-preview {
+  display: grid; place-items: center; width: 100%; min-width: 0; aspect-ratio: 16 / 9;
+  position: relative; overflow: hidden; border: 1px solid var(--remote-line); border-radius: 10px;
+  background: color-mix(in srgb, currentColor 7%, Canvas);
+}
+.remote-preview video {
+  width: 100%; height: 100%; position: absolute; inset: 0; object-fit: contain; background: Canvas;
+}
+.remote-camera-tools > p { flex: 1; }
+.remote-share { align-content: start; }
+.remote-share h3 { margin-bottom: 4px; }
+.remote-expanded .remote-preview { max-height: 65dvh; }
+@media (min-width: 42rem) {
+  .remote-shell { padding-inline: max(20px, env(safe-area-inset-left)) max(20px, env(safe-area-inset-right)); }
+  .remote-field { grid-template-columns: minmax(0, 1fr) minmax(13rem, 29%); gap: 20px; align-items: start; }
+  .remote-share { border-inline-start: 1px solid var(--remote-line); padding-inline-start: 16px; }
+}
+@media (orientation: landscape) and (max-height: 32rem) {
+  .remote-field .remote-preview { max-height: 44svh; }
+}
 .page-top, .connection, .connection-title, .connection-retry, .media-row, .form-actions {
   display: flex;
   align-items: center;
@@ -13,6 +66,12 @@ h3 { font-size: .9375rem; }
 .page-brand { display: flex; align-items: center; gap: 8px; }
 .connections { display: grid; gap: 12px; padding: 0; margin: 0; list-style: none; }
 .connection-card, .card-content { padding: 16px; }
+.card-content.update-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
 .connection-identity, .media-copy { min-width: 0; overflow-wrap: anywhere; }
 .connection-title { flex-wrap: wrap; gap: 4px 8px; }
 .connection-identity p, .media-copy p, .connection-retry p {
@@ -59,6 +118,13 @@ summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .card-content, form, .pair-fields { display: grid; gap: 12px; }
 .manual-connection summary { align-content: center; }
 .form-actions { flex-wrap: wrap; }
+.channel-call {
+  display: grid;
+  gap: 8px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+}
+.channel-call select { font: inherit; }
 
 @media (max-width: 340px) {
   .media-row { align-items: flex-start; flex-direction: column; gap: 6px; }

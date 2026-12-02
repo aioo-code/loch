@@ -7,7 +7,7 @@ const sampleRate = 48_000;
 const packetSamples = 960;
 const source = readFileSync(new URL('../web/public/audio-worklet.js', import.meta.url), 'utf8');
 
-function player() {
+function player(mono = false) {
   let SoundPlayer;
   const reports = [];
   const context = {
@@ -21,13 +21,13 @@ function player() {
     }
   };
   runInNewContext(source, context);
-  const instance = new SoundPlayer();
+  const instance = new SoundPlayer({ processorOptions: { mono } });
   return {
     instance,
     reports,
     enqueue(count, sample = 16384) {
       for (let index = 0; index < count; index++) {
-        const packet = new Int16Array(packetSamples * 2);
+        const packet = new Int16Array(packetSamples * (mono ? 1 : 2));
         packet.fill(sample);
         instance.port.onmessage({ data: packet.buffer });
       }
@@ -92,4 +92,15 @@ test('stable audio keeps a short queue and reports full-scale input samples', ()
   assert.equal(audio.reports[0].dropped, 0);
   assert.equal(audio.reports[0].peak, 32767);
   assert.ok(audio.reports[0].fullScaleSamples >= sampleRate * 4);
+});
+
+test('call audio consumes mono packets and plays the same sample on both outputs', () => {
+  const audio = player(true);
+  audio.enqueue(3);
+  const left = new Float32Array(packetSamples);
+  const right = new Float32Array(packetSamples);
+  audio.instance.process([], [[left, right]]);
+  assert.deepEqual(left, right);
+  assert.equal(left.at(-1), 0.5);
+  assert.equal(audio.instance.offset, packetSamples);
 });

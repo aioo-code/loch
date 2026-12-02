@@ -48,8 +48,9 @@ class SoundPlayer extends AudioWorkletProcessor {
   lastSignal = -Infinity;
   signal = 'waiting';
 
-  constructor() {
+  constructor(options) {
     super();
+    this.mono = options?.processorOptions?.mono === true;
     this.port.onmessage = ({ data }) => {
       this.received++;
       if (this.queue.length >= maxSoundPackets) {
@@ -98,7 +99,7 @@ class SoundPlayer extends AudioWorkletProcessor {
       }
       if (this.packet) {
         const l = this.packet[this.offset++];
-        const r = this.packet[this.offset++];
+        const r = this.mono ? l : this.packet[this.offset++];
         const leftPeak = Math.abs(l);
         const rightPeak = Math.abs(r);
         this.peak = Math.max(this.peak, leftPeak, rightPeak);

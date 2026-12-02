@@ -21,7 +21,8 @@ The screenshots show a demo pairing in the current Chinese-language interface.
 
 ## What you can do
 
-- Pair by QR code or a six-digit code. Pairings survive restarts, and either side can remove them. One PC can connect to multiple phones, and one phone can connect to multiple PCs.
+- Join a shared Loch service from multiple desktops and watch cameras in the same numbered channel.
+- Existing device connections survive restarts and can be removed from the device list.
 - View the phone camera on Windows over WebRTC H.264 with three quality presets, preview rotation, live frame rate, and bitrate.
 - Listen to the phone microphone on Windows, or listen to Windows system audio on the phone, including while the PC speakers are muted. The phone can set a separate listening volume for each PC.
 - Subscribe to a shared camera or microphone from another process through the authenticated Windows loopback API.
@@ -33,7 +34,8 @@ Use the portable ZIP on **Windows 11 x64**. It includes .NET and the Windows App
 1. Download `Loch-v*-win-x64.zip`, extract the entire archive, and open PowerShell in the extracted folder. [Latest release](https://github.com/aioo-code/loch/releases/latest)
 2. Run `.\Start-Loch.ps1`. If the PC has multiple private IPv4 addresses, run `.\Start-Loch.ps1 -Address 192.168.1.10` with the address your phone can reach.
 3. On your phone, import and trust the public `bridge-root.cer` at the path printed by the script. On iOS, also enable full trust for the installed root in Certificate Trust Settings. Keep `bridge.pfx` on the PC.
-4. With both devices on the same LAN, select **添加设备** (Add device) in Loch. Scan the QR code, or open the printed HTTPS address and enter the six-digit code. If Windows Firewall prompts, allow access on your private network. Start the camera, microphone, or PC audio from either device. Approve any browser prompts on the phone.
+4. On one PC, select **开启本机服务** (Start local service). On additional desktops, join that same Loch service. If Windows Firewall prompts, allow access on the LAN you are using.
+5. Select **打开手机端** (Open phone page). Scan the QR code on the phone, enter the same channel number on both ends, and choose **共享到频道** (Share to channel) on the phone. Existing device connections can continue to use microphone and PC audio sharing.
 
 The launcher uses HTTPS port `17360` on the LAN and API port `17361` on loopback. It stores pairings and certificates under `%LOCALAPPDATA%\Loch`. The local HTTPS leaf certificate expires after seven days. To renew it, close Loch, run `.\Start-Loch.ps1 -RenewCertificate`, and trust the new root on the phone.
 

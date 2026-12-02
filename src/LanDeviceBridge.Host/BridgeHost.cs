@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.Extensions.FileProviders;
 
 namespace LanDeviceBridge.Host;
@@ -14,17 +15,34 @@ public sealed class BridgeHost : IAsyncDisposable
     private readonly PhysicalFileProvider assets;
     private readonly X509Certificate2 certificate;
     private readonly VideoSessions videoSessions = new();
+    private readonly CollaborationChannels channels = new();
+    private readonly ChannelCalls calls;
+    private ChannelDiscovery? discovery;
     private readonly VideoDiagnostics videoDiagnostics;
     public Pairing Devices { get; }
+    public ChannelPeer Service { get; }
+    public ConnectionHistory Connections { get; }
     public AudioChannels Audio { get; } = new();
     public event Action<DeviceMediaChange>? MediaChanged;
 
-    private BridgeHost(WebApplication app, PhysicalFileProvider assets, X509Certificate2 certificate, string? pairingStore)
+    private BridgeHost(WebApplication app, PhysicalFileProvider assets, X509Certificate2 certificate, BridgeOptions options, ConnectionHistory connections)
     {
         this.app = app;
         this.assets = assets;
         this.certificate = certificate;
-        Devices = new Pairing(pairingStore);
+        calls = new ChannelCalls(app.Lifetime.ApplicationStopping);
+        Connections = connections;
+        Devices = new Pairing(options.PairingStore);
+        try
+        {
+            Service = new ChannelPeer(ServiceIdentity.GetOrCreate(options.PairingStore), Environment.MachineName,
+                options.Address, options.LanPort, certificate.GetCertHashString(HashAlgorithmName.SHA256));
+        }
+        catch
+        {
+            Devices.Dispose();
+            throw;
+        }
         videoDiagnostics = new VideoDiagnostics(videoSessions);
         Audio.SoundPermissionChanged += device => Devices.RefreshSoundPermission(device, Audio.IsSoundAllowed);
     }
@@ -33,7 +51,7 @@ public sealed class BridgeHost : IAsyncDisposable
     {
         if (!BridgeOptions.IsLanAddress(options.Address) || options.LanPort == options.LocalPort ||
             options.LanPort is < 1 or > 65535 || options.LocalPort is < 1 or > 65535 ||
-            options.LocalToken.Length < 32)
+            options.ChannelDiscoveryPort is < 1 or > 65535 || options.LocalToken.Length < 32)
             throw new ArgumentException("Configure a specific IPv4 address, distinct ports and a strong local token.");
 
         if (!File.Exists(Path.Combine(options.WebRoot, "index.html")))
@@ -47,13 +65,42 @@ public sealed class BridgeHost : IAsyncDisposable
 
         var cert = X509CertificateLoader.LoadPkcs12FromFile(options.Certificate,
             options.CertificatePassword, X509KeyStorageFlags.UserKeySet);
+        if (cert.NotAfter <= DateTime.Now || cert.NotBefore > DateTime.Now)
+        {
+            cert.Dispose();
+            throw new InvalidOperationException("本机服务的 HTTPS 证书已过期或尚未生效。请使用启动脚本更新证书。");
+        }
         var assets = new PhysicalFileProvider(options.WebRoot);
+        var connections = new ConnectionHistory(options.PairingStore);
         var builder = WebApplication.CreateSlimBuilder();
         builder.Logging.ClearProviders();
         builder.WebHost.ConfigureKestrel(server =>
         {
             server.Limits.MaxRequestBodySize = 8 * 1024;
-            server.Listen(options.Address, options.LanPort, endpoint => endpoint.UseHttps(cert));
+            server.Listen(options.Address, options.LanPort, endpoint =>
+            {
+                var tlsReady = new object();
+                endpoint.Use(next => async connection =>
+                {
+                    var address = (connection.RemoteEndPoint as IPEndPoint)?.Address.ToString();
+                    connections.Record("tcp-open", connection.ConnectionId, address);
+                    try { await next(connection); }
+                    finally
+                    {
+                        if (!connection.Items.ContainsKey(tlsReady))
+                            connections.Record("tls-incomplete", connection.ConnectionId, address);
+                        connections.Record("tcp-closed", connection.ConnectionId, address);
+                    }
+                });
+                endpoint.UseHttps(cert);
+                endpoint.Use(next => connection =>
+                {
+                    connection.Items[tlsReady] = true;
+                    var address = (connection.RemoteEndPoint as IPEndPoint)?.Address.ToString();
+                    connections.Record("tls-ready", connection.ConnectionId, address);
+                    return next(connection);
+                });
+            });
             server.Listen(IPAddress.Loopback, options.LocalPort);
         });
 
@@ -61,9 +108,14 @@ public sealed class BridgeHost : IAsyncDisposable
         BridgeHost? host = null;
         try
         {
-            host = new BridgeHost(app, assets, cert, options.PairingStore);
+            host = new BridgeHost(app, assets, cert, options, connections);
             host.Configure(options);
             await app.StartAsync();
+            try { host.discovery = new ChannelDiscovery(options, host.Service, app.Lifetime.ApplicationStopping); }
+            catch (System.Net.Sockets.SocketException error)
+            {
+                System.Diagnostics.Trace.TraceWarning("Loch channel discovery unavailable: {0}", error.Message);
+            }
             host.videoDiagnostics.Start();
             return host;
         }
@@ -82,6 +134,11 @@ public sealed class BridgeHost : IAsyncDisposable
     }
 
     public Task WaitForShutdownAsync() => app.WaitForShutdownAsync();
+
+    public ChannelCameraStatus[] GetChannelCameras(string number) =>
+        channels.Snapshot(number).Select(member =>
+            new ChannelCameraStatus(member.Id, member.Name, videoSessions.HasSource(member.Id),
+                calls.HasBrowser(member.Id))).ToArray();
 
     public bool HasVideoSource(Guid deviceId) => videoSessions.HasSource(deviceId);
     public MediaStatus GetMediaStatus(Guid device, MediaKind kind) =>
@@ -133,6 +190,17 @@ public sealed class BridgeHost : IAsyncDisposable
                 return;
             }
 
+            var path = context.Request.Path.Value;
+            if (!local && IsTrackedHttpPath(path))
+            {
+                context.Response.OnStarting(() =>
+                {
+                    Connections.Record("http", context.Connection.Id, context.Connection.RemoteIpAddress?.ToString(),
+                        path, context.Response.StatusCode, browser: context.Request.Headers.UserAgent.ToString());
+                    return Task.CompletedTask;
+                });
+            }
+
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.XContentTypeOptions = "nosniff";
             context.Response.Headers["Referrer-Policy"] = "no-referrer";
@@ -149,6 +217,25 @@ public sealed class BridgeHost : IAsyncDisposable
                 Mappings = { [".webmanifest"] = "application/manifest+json" }
             }
         });
+
+        app.MapGet("/local/v1/terminals", () => Results.Json(Connections.Devices()));
+        app.MapGet("/local/v1/connection-log", () => Results.Json(Connections.Recent()));
+        app.MapPost("/device/v1/terminal", async (HttpContext context) =>
+        {
+            if (!IsLanClient(context) ||
+                (context.Request.Headers.ContainsKey("Origin") && !AllowsOrigin(context, options)))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var hello = await context.Request.ReadFromJsonAsync<TerminalHello>(context.RequestAborted);
+            var terminal = Connections.Register(hello?.Token, hello?.Kind, hello?.Name,
+                context.Connection.RemoteIpAddress?.ToString(), context.Request.Headers.UserAgent.ToString());
+            if (terminal is null) return Results.BadRequest();
+            Connections.Record("terminal-seen", context.Connection.Id, terminal.Address,
+                terminal: terminal.Id, detail: terminal.Kind);
+            return Results.Json(new { terminalId = terminal.Id });
+        });
+
+        foreach (var page in new[] { "/join", "/channel", "/settings" })
+            app.MapGet(page, () => Results.File(Path.Combine(options.WebRoot, "index.html"), "text/html; charset=utf-8"));
 
         app.MapGet("/local/v1/devices", () => Results.Json(Devices.Snapshot().Select(device => new
         {
@@ -207,6 +294,45 @@ public sealed class BridgeHost : IAsyncDisposable
             return grant is null ? Results.Unauthorized() : Results.Json(grant);
         }
 
+        app.MapMethods("/device/v1/channel", ["GET", "CONNECT"], context => AcceptChannelCameraAsync(context, options));
+        app.MapMethods("/device/v1/call", ["GET", "CONNECT"], async context =>
+        {
+            if (!AllowsOrigin(context, options) || !IsLanClient(context) || !context.WebSockets.IsWebSocketRequest)
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            await calls.RunAsync(socket, null, context.RequestAborted);
+        });
+        app.MapMethods("/channel/v1/{number}/call", ["GET", "CONNECT"], async (HttpContext context, string number) =>
+        {
+            if (!AllowsChannelViewer(context) || CollaborationChannels.NormalizeNumber(number) != number ||
+                !context.WebSockets.IsWebSocketRequest)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            using var socket = await context.WebSockets.AcceptWebSocketAsync();
+            await calls.RunAsync(socket, number, context.RequestAborted);
+        });
+        app.MapGet("/channel/v1/{number}/devices", (HttpContext context, string number) =>
+        {
+            if (!AllowsChannelViewer(context) || CollaborationChannels.NormalizeNumber(number) != number)
+                return Results.NotFound();
+            return Results.Json(GetChannelCameras(number));
+        });
+        app.MapMethods("/channel/v1/{number}/devices/{deviceId:guid}/video", ["GET", "CONNECT"],
+            async (HttpContext context, string number, Guid deviceId) =>
+            {
+                if (!AllowsChannelViewer(context) || !channels.Contains(number, deviceId))
+                {
+                    context.Response.StatusCode = StatusCodes.Status404NotFound;
+                    return;
+                }
+                await videoSessions.AcceptSubscriberAsync(context, deviceId, app.Lifetime.ApplicationStopping);
+            });
+
         app.MapMethods("/device/v1/session", ["GET", "CONNECT"], context => AcceptSessionAsync(context, options));
         app.MapMethods("/device/v1/audio", ["GET", "CONNECT"], async context =>
         {
@@ -218,6 +344,86 @@ public sealed class BridgeHost : IAsyncDisposable
 
             await Audio.AcceptDeviceAsync(context, Devices, app.Lifetime.ApplicationStopping);
         });
+    }
+
+    private static bool IsTrackedHttpPath(string? path) => path is "/" or "/join" or "/channel" or "/settings" or
+        "/app.js" or "/app.css" or "/sw.js" or
+        "/pwa/app.js" or "/pwa/app.css" or "/app.webmanifest" or
+        "/device/v1/channel" or "/device/v1/call" or "/device/v1/session" or "/device/v1/terminal";
+
+    private static bool IsLanClient(HttpContext context) =>
+        context.Connection.RemoteIpAddress is { } address && BridgeOptions.IsLanAddress(address);
+
+    private static bool AllowsChannelViewer(HttpContext context) =>
+        IsLanClient(context) && !context.Request.Headers.ContainsKey("Origin");
+
+    private sealed record ChannelHello(string? Number, string? Name, string? TerminalToken);
+
+    private async Task AcceptChannelCameraAsync(HttpContext context, BridgeOptions options)
+    {
+        var connectionId = context.Connection.Id;
+        var address = context.Connection.RemoteIpAddress?.ToString();
+        var browser = context.Request.Headers.UserAgent.ToString();
+        if (!AllowsOrigin(context, options) || !IsLanClient(context) || !context.WebSockets.IsWebSocketRequest)
+        {
+            Connections.Record("channel-rejected", connectionId, address, detail: "origin-or-upgrade");
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        using var socket = await context.WebSockets.AcceptWebSocketAsync();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(
+            context.RequestAborted, app.Lifetime.ApplicationStopping);
+        ChannelMember? member = null;
+        TerminalDevice? terminal = null;
+        try
+        {
+            using var handshake = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            handshake.CancelAfter(TimeSpan.FromSeconds(5));
+            var buffer = new byte[1024];
+            var received = await socket.ReceiveAsync(buffer.AsMemory(), handshake.Token);
+            var hello = received is { MessageType: WebSocketMessageType.Text, EndOfMessage: true }
+                ? JsonSerializer.Deserialize<ChannelHello>(buffer.AsSpan(0, received.Count), JsonSerializerOptions.Web)
+                : null;
+            member = channels.Join(hello?.Number, hello?.Name);
+            if (member is null)
+            {
+                Connections.Record("channel-rejected", connectionId, address, detail: "invalid-or-full");
+                await socket.CloseOutputAsync(WebSocketCloseStatus.PolicyViolation, "Channel unavailable", handshake.Token);
+                return;
+            }
+
+            terminal = Connections.Register(hello?.TerminalToken, "browser", member.Name, address, browser);
+            Connections.Record("channel-joined", connectionId, address, terminal: terminal?.Id,
+                channel: member.Number, browser: browser);
+            var callKey = calls.RegisterBrowser(member);
+            await SendAsync(new { type = "ready", video = NativeRtc.IsAvailable, videoStats = true,
+                terminalId = terminal?.Id, memberId = member.Id, callKey },
+                handshake.Token);
+            await videoSessions.RunDeviceAsync(socket, member.Id, options.Address, SendAsync, _ => false, lifetime.Token);
+            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", lifetime.Token);
+        }
+        catch (Exception error) when (error is JsonException or OperationCanceledException or WebSocketException)
+        {
+            if (member is null)
+                Connections.Record("channel-rejected", connectionId, address,
+                    detail: error is JsonException ? "invalid-json" : "handshake-interrupted");
+            socket.Abort();
+        }
+        finally
+        {
+            if (member is not null)
+            {
+                calls.RemoveBrowser(member.Id);
+                channels.Leave(member);
+                Connections.Record("channel-left", connectionId, address, terminal: terminal?.Id, channel: member.Number);
+            }
+        }
+
+        ValueTask SendAsync(object message, CancellationToken cancellation) =>
+            socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message).AsMemory(),
+                WebSocketMessageType.Text, true, cancellation);
     }
 
     private async Task AcceptSessionAsync(HttpContext context, BridgeOptions options)
@@ -414,6 +620,8 @@ public sealed class BridgeHost : IAsyncDisposable
         {
             try
             {
+                if (discovery is not null)
+                    await discovery.DisposeAsync();
                 await videoDiagnostics.DisposeAsync();
                 await app.DisposeAsync();
             }
