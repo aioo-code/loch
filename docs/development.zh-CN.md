@@ -1,6 +1,6 @@
 # Loch 开发指南
 
-[返回项目首页](../README.zh-CN.md) · [下载 Windows 版](https://github.com/aioo-code/loch/releases/latest)
+[返回项目首页](../README.md) · [下载 Windows 版](https://github.com/aioo-code/loch/releases/latest)
 
 Loch 通过局域网直连 Windows 与手机浏览器，让配对设备共享摄像头、麦克风和电脑声音。应用与 Agent 可通过 Windows 本机接口订阅视频与麦克风。
 
