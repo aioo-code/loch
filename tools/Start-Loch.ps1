@@ -5,6 +5,7 @@ param(
     [ValidateRange(1, 65535)][int]$LocalPort = 17361,
     [string]$StateDirectory = (Join-Path $env:LOCALAPPDATA 'Loch'),
     [switch]$PrepareOnly,
+    [switch]$StartService,
     [switch]$RenewCertificate
 )
 
@@ -93,6 +94,7 @@ if (!$certificate -or $RenewCertificate) {
 }
 
 $environment.BRIDGE_CERTIFICATE = Join-Path $certificateDirectory 'bridge.pfx'
+if ($StartService) { $environment.BRIDGE_START_LOCAL = '1' }
 $leaf = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new(
     $environment.BRIDGE_CERTIFICATE, $password, [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet)
 try {

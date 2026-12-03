@@ -37,8 +37,8 @@ try {
         -o $payload -v minimal
     if ($LASTEXITCODE -ne 0) { throw 'The Windows Release publish failed.' }
 
-    Copy-Item -LiteralPath 'LICENSE','README.md','README.en.md','README.zh-CN.md','tools/Start-Loch.ps1' -Destination $payload
-    Copy-Item -LiteralPath 'docs' -Destination $payload -Recurse
+    Copy-Item -LiteralPath 'LICENSE','README.md','README.en.md','README.zh-CN.md','tools/Start-Loch.ps1','tools/Start-LochCodex.ps1' -Destination $payload
+    Copy-Item -LiteralPath 'docs','skills' -Destination $payload -Recurse
     $notices = Join-Path $payload 'LICENSES'
     $native = Join-Path $notices 'Native'
     [IO.Directory]::CreateDirectory($native) | Out-Null

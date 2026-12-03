@@ -2,12 +2,13 @@
 
 [简体中文](README.md) · [Download for Windows](https://github.com/aioo-code/loch/releases/latest) · [MIT license](LICENSE)
 
-Loch lets Windows users view cameras shared from phone browsers and talk with the people on site. One PC runs a Loch service on the local network. Phones and other Windows PCs join the same numbered channel to share camera views and make one-to-one voice calls. Loch runs on the LAN without an account or a cloud service.
+Loch is a LAN channel workbench for Windows and phones. One Windows PC runs the service, and phones join from their browsers. Members on the same channel can watch multiple live cameras, make one-to-one voice calls, chat, and share files. The core channel features work without an account or a cloud service.
 
 ## What you can do
 
-- **Watch cameras together.** Multiple Windows workstations can watch the same phone camera. Switch between cameras in the desktop workbench, rotate the selected view, and check its frame rate and bitrate. Video uses WebRTC H.264.
+- **Watch multiple live cameras.** Switch between a single feed and a split view. Two feeds sit side by side. With three or more, select a smaller view to make it the main view. The floating toolbar offers rotation, full screen, frame rate, and bitrate. Video uses WebRTC H.264.
 - **Call from either end.** A Windows user can call the selected phone, and a phone user can call an online desktop in the channel. A call stays connected when you switch cameras. Windows shows incoming call notifications when Loch is in the system tray.
+- **Chat and share attachments.** Send text, images, documents, audio, video, and archives from Windows or a phone. The desktop chat fills the right side. Select a file to open it with its associated Windows app.
 - **Use the phone in a browser or from the home screen.** Open the QR link to join a channel, preview the camera, and switch lenses. You can add the progressive web app (PWA) to the home screen and apply updates from the app.
 - **Run a shared service.** Closing the host window sends Loch to the system tray and leaves the service running. Desktops reconnect to the selected service when it comes back online.
 
@@ -19,8 +20,10 @@ Use the portable ZIP on **Windows 11 x64**. It includes .NET and the Windows App
 2. Run `.\Start-Loch.ps1`. If the PC has multiple private IPv4 addresses, run `.\Start-Loch.ps1 -Address 192.168.1.10` with the address your phone can reach.
 3. On your phone, import and trust the public `bridge-root.cer` from the PC that hosts the service. The launcher on that PC prints the certificate path. On iOS, also enable full trust for the installed root in Certificate Trust Settings. Keep `bridge.pfx` on the host PC.
 4. In **服务管理** (Service Management), join an existing service or select **开启本机服务** (Start local service) on the PC that will host it. If Windows Firewall prompts, allow access on the LAN you are using.
-5. Select **手机加入** (Join from a phone) on Windows and scan the QR code on the phone. Enter the same channel number on each device and select **加入频道** (Join channel). On the phone, tap **开始共享** (Start sharing) and allow camera access. Keep Loch in the foreground while sharing.
-6. Select the phone in the Windows camera list to watch it. To talk, call from either device and accept the call on the other device.
+5. Select **加入频道** (Join channel) in the Windows workbench or use **+** in the sidebar to create a channel. In **服务管理** (Service management), select **手机直播入口** (Phone live video) and scan the QR code. Join the same channel on the phone, select **开始共享** (Start sharing), and allow camera access. Keep Loch in the foreground while sharing.
+6. Select the member avatars in the Windows title bar to choose a video or call device. Hover over the video to reveal its toolbar. Call from either device and accept the call on the other.
+
+New channel numbers have eight digits by default. You can set their length from one to eight digits in **设置** (Settings).
 
 The launcher uses HTTPS port `17360` on the LAN and API port `17361` on loopback. It stores pairings and certificates under `%LOCALAPPDATA%\Loch`. The local HTTPS leaf certificate expires after seven days. To renew it, close Loch, run `.\Start-Loch.ps1 -RenewCertificate`, and trust the new root on the phone.
 
@@ -29,6 +32,14 @@ If PowerShell blocks the downloaded script, verify the ZIP with the SHA-256 file
 ## Existing device connections
 
 Previously paired devices can still share the phone microphone with Windows or play Windows system audio on the phone. Find them under **旧设备管理** (Legacy Devices) on Windows and **已有设备连接** (Existing Device Connections) in the phone settings.
+
+## Codex channel messages
+
+Install Codex and sign in on Windows. In the extracted Loch folder, run `.\Start-LochCodex.ps1 -Install`. Pass `-Address <LAN IPv4>` if Windows has several adapters. If Loch is already running its local service from the regular entry point, stop that service in Loch. Use the **Loch - Codex** Start menu entry to launch a dedicated desktop window on the shared App Server.
+
+Use **频道管理** (Manage channels) in the sidebar to invite people with a link or QR code, or to copy an instruction for the target chat in the **Loch - Codex** window. On Windows, select the avatars in the title bar to see the member list and the status of connected Codex sessions.
+
+Send a message to the channel or to selected Codex sessions. Replies return to the channel, and you can reuse the same recipients for follow-ups. JPEG, PNG, and WebP are delivered as images. Other attachments are referenced by their file paths on the Windows host. [Setup and verification](docs/development.zh-CN.md#codex-频道消息)
 
 ## Build and test
 
@@ -42,7 +53,7 @@ dotnet build src/LanDeviceBridge.Desktop -p:Platform=x64
 node --test tests/sound_playback.mjs
 ```
 
-To build the self-contained Windows ZIP and checksum, run `.\tools\Build-Release.ps1 -Version 0.2.0`.
+To build the self-contained Windows ZIP and its SHA-256 checksum, run `.\tools\Build-Release.ps1 -Version 0.3.0`.
 
 ## Local API
 

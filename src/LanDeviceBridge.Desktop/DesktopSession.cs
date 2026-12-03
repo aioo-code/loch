@@ -4,7 +4,9 @@ using LanDeviceBridge.Host;
 
 namespace LanDeviceBridge_Desktop;
 
-internal sealed record DesktopSession(Guid? ServiceId, string? Channel, string? TerminalToken = null)
+internal sealed record DesktopSession(Guid? ServiceId, string? Channel, string? TerminalToken = null,
+    string? Theme = null, bool MultiVideo = false, string[]? HiddenChannels = null,
+    int ChannelNumberLength = ChannelChat.DefaultChannelNumberLength)
 {
     internal static DesktopSession Load(string? pairingStore)
     {
@@ -16,7 +18,10 @@ internal sealed record DesktopSession(Guid? ServiceId, string? Channel, string? 
             if (File.Exists(path) && JsonSerializer.Deserialize<DesktopSession>(File.ReadAllText(path)) is { } session)
                 return new(session.ServiceId == Guid.Empty ? null : session.ServiceId,
                     CollaborationChannels.NormalizeNumber(session.Channel),
-                    session.TerminalToken is { Length: 64 } token && token.All(Uri.IsHexDigit) ? token : null);
+                    session.TerminalToken is { Length: 64 } token && token.All(Uri.IsHexDigit) ? token : null,
+                    session.Theme, session.MultiVideo, session.HiddenChannels,
+                    session.ChannelNumberLength is >= 1 and <= ChannelChat.DefaultChannelNumberLength
+                        ? session.ChannelNumberLength : ChannelChat.DefaultChannelNumberLength);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {

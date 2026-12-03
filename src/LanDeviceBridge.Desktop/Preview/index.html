@@ -16,11 +16,23 @@
       transform: translate(-50%, -50%) rotate(var(--rotation, 0deg));
     }
     canvas[data-quarter-turn] { width: 100vh; height: 100vw; }
+    #promote {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      padding: 0;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+    }
+    #promote:focus-visible { outline: 2px solid white; outline-offset: -4px; }
   </style>
   <title>摄像头预览</title>
 </head>
 <body>
   <canvas aria-label="共享摄像头画面"></canvas>
+  <button id="promote" type="button" aria-label="设为主画面" title="设为主画面" hidden></button>
   <script src="preview.js"></script>
 </body>
 </html>

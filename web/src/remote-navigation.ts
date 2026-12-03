@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react';
 
-export type RemotePage = 'join' | 'channel' | 'settings';
+export type RemotePage = 'join' | 'channel' | 'settings' | 'codex';
 
-function isSettingsPath() {
-  return location.pathname.replace(/\/$/, '') === '/settings';
+function panelFromPath(): 'settings' | 'codex' | null {
+  const path = location.pathname.replace(/\/$/, '');
+  return path === '/settings' ? 'settings' : path === '/codex' ? 'codex' : null;
 }
 
 export function useRemoteNavigation(joined: boolean) {
-  const [settingsOpen, setSettingsOpen] = useState(isSettingsPath);
-  const page: RemotePage = settingsOpen ? 'settings' : joined ? 'channel' : 'join';
+  const [panel, setPanel] = useState(panelFromPath);
+  const page: RemotePage = panel ?? (joined ? 'channel' : 'join');
 
   useEffect(() => {
-    function onPopState() { setSettingsOpen(isSettingsPath()); }
+    function onPopState() { setPanel(panelFromPath()); }
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
@@ -21,16 +22,17 @@ export function useRemoteNavigation(joined: boolean) {
     if (location.pathname !== path) history.replaceState(history.state, '', path);
   }, [page]);
 
-  function toggleSettings() {
-    if (!settingsOpen) {
-      history.pushState({ lochSettings: true }, '', '/settings');
-      setSettingsOpen(true);
-    } else if (history.state?.lochSettings) {
+  function toggle(next: 'settings' | 'codex') {
+    if (panel !== next) {
+      if (panel) history.replaceState(history.state, '', '/' + next);
+      else history.pushState({ lochPanel: true }, '', '/' + next);
+      setPanel(next);
+    } else if (history.state?.lochPanel) {
       history.back();
     } else {
-      setSettingsOpen(false);
+      setPanel(null);
     }
   }
 
-  return { page, toggleSettings };
+  return { page, toggleSettings: () => toggle('settings'), toggleCodex: () => toggle('codex') };
 }

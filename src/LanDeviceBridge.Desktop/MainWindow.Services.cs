@@ -76,7 +76,7 @@ public sealed partial class MainWindow
             }
 
             if (selectedService != chosen)
-                cameraPreview.Stop();
+                StopVideoPreviews();
             selectedService = chosen;
             remoteCameras = cameras;
             RefreshServiceControls();
@@ -103,13 +103,13 @@ public sealed partial class MainWindow
         if (preferredService != service.Id)
         {
             channelNumber = null;
-            ChannelNumberInput.Text = string.Empty;
         }
         preferredService = service.Id;
         selectedService = service;
+        if (remoteChatOrigin is not null && remoteChatOrigin != service.Origin) CloseRemoteChat();
         selectedDevice = null;
         remoteCameras = [];
-        cameraPreview.Stop();
+        StopVideoPreviews();
         SaveSession();
         RefreshServiceControls();
         RefreshStatus();
@@ -134,25 +134,26 @@ public sealed partial class MainWindow
         }
         finally { updatingServicePicker = false; }
 
-        LocalServiceButton.Content = host is null ? "开启本机服务" : "停止本机服务";
+        LocalServiceLabel.Text = host is null ? "开启本机服务" : "停止本机服务";
+        LocalServiceIcon.Glyph = host is null ? "\uE768" : "\uE71A";
         LocalServiceButton.IsEnabled = options is not null && localServiceTransition is not { IsCompleted: false };
         PhoneEntryButton.IsEnabled = selectedService is not null && !phoneEntryOpen && !connectionHistoryOpen;
         ConnectionHistoryButton.IsEnabled = IsLocalServiceSelected && !connectionHistoryOpen && !phoneEntryOpen;
-        ChannelButton.IsEnabled = selectedService is not null;
-        LeaveChannelButton.Visibility = channelNumber is null ? Visibility.Collapsed : Visibility.Visible;
-        ChannelMenu.Content = channelNumber is null ? "加入频道" : $"频道 {channelNumber}";
-        ChannelStatus.Text = channelNumber is null ? (selectedService is null ? "请先选择 Loch 服务。" : string.Empty) : $"当前频道 {channelNumber}";
+        NewChannelButton.IsEnabled = options is not null && localServiceTransition is not { IsCompleted: false };
         ServiceContext.Text = selectedService is { } connected ? connected.Id == host?.Service.Id
             ? "本机服务在线" : $"{connected.Name} 在线"
-            : preferredService is null ? "正在发现服务" : "服务离线";
-        ServiceStatus.Text = selectedService is { } service ? service.Origin
             : preferredService is not null ? "服务离线 · 等待恢复"
             : services.Length == 0 ? "未发现 Loch 服务" : "请选择 Loch 服务";
+        ServiceAddress.Text = selectedService?.Origin ?? string.Empty;
+        ServiceAddress.Visibility = selectedService is null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void SaveSession() => new DesktopSession(preferredService, channelNumber, terminalToken).Save(options?.PairingStore);
+    private void SaveSession() => new DesktopSession(preferredService, channelNumber, terminalToken,
+        themeMode, multiVideo, hiddenChannels.Order().ToArray(), channelNumberLength).Save(options?.PairingStore);
 
-    private async void ToggleLocalService(object sender, RoutedEventArgs args)
+    private async void ToggleLocalService(object sender, RoutedEventArgs args) => await ToggleLocalServiceAsync();
+
+    private async Task ToggleLocalServiceAsync()
     {
         if (closed || options is not { } settings || localServiceTransition is { IsCompleted: false }) return;
 
@@ -177,13 +178,14 @@ public sealed partial class MainWindow
         {
             if (host is not { } active)
             {
-                var started = await BridgeHost.StartAsync(settings);
+                var started = await BridgeHost.StartAsync(settings, channelNumberLength);
                 if (closed)
                 {
                     await started.DisposeAsync();
                     return;
                 }
 
+                started.Chat?.SetChannelNumberLength(channelNumberLength);
                 host = started;
                 started.MediaChanged += change =>
                     DispatcherQueue.TryEnqueue(() => OnDeviceMediaChanged(started, change));
@@ -199,7 +201,7 @@ public sealed partial class MainWindow
             {
                 selectedService = null;
                 remoteCameras = [];
-                cameraPreview.Stop();
+                StopVideoPreviews();
             }
 
             active.Audio.StopSound();
@@ -225,6 +227,7 @@ public sealed partial class MainWindow
     {
         if (selectedService is not { } service || phoneEntryOpen || connectionHistoryOpen) return;
 
+        ServiceFlyout.Hide();
         phoneEntryOpen = true;
         RefreshServiceControls();
         try
@@ -248,13 +251,14 @@ public sealed partial class MainWindow
             });
             content.Children.Add(new TextBlock
             {
-                Text = "手机在同一局域网扫码打开页面，再输入频道号。",
+                Text = channelNumber is { } number ? $"手机在同一局域网扫码后，输入频道号 {number} 开启直播。" :
+                    "手机在同一局域网扫码，再输入频道号开启直播。",
                 TextWrapping = TextWrapping.Wrap,
             });
             var dialog = new ContentDialog
             {
                 XamlRoot = ContentRoot.XamlRoot,
-                Title = "手机加入",
+                Title = "手机直播入口",
                 Content = content,
                 CloseButtonText = "关闭",
             };

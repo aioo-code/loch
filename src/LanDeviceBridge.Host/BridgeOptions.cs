@@ -15,6 +15,7 @@ public sealed record BridgeOptions(
     string? PairingStore = null)
 {
     public int ChannelDiscoveryPort { get; init; } = 17362;
+    public Uri? CodexServer { get; init; }
 
     public string LanOrigin => $"https://{Address}:{LanPort}";
 
@@ -31,11 +32,21 @@ public sealed record BridgeOptions(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Loch", "pairings.json"))))
     {
         ChannelDiscoveryPort = int.Parse(Read("BRIDGE_CHANNEL_DISCOVERY_PORT", "17362")),
+        CodexServer = ReadCodexServer(),
     };
 
-    internal static bool IsLanAddress(IPAddress address) => address.GetAddressBytes() is
+    public static bool IsLanAddress(IPAddress address) => address.GetAddressBytes() is
         [10 or 127, _, _, _] or [172, >= 16 and <= 31, _, _] or [192, 168, _, _];
 
     private static string Read(string name, string fallback) =>
         Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : fallback;
+    private static Uri? ReadCodexServer()
+    {
+        var address = Environment.GetEnvironmentVariable("BRIDGE_CODEX_SERVER");
+        if (string.IsNullOrWhiteSpace(address)) return null;
+        if (Uri.TryCreate(address, UriKind.Absolute, out var url) && url.Scheme == "ws" &&
+            url.IsLoopback && url.UserInfo.Length == 0 && url.Fragment.Length == 0)
+            return url;
+        throw new ArgumentException("BRIDGE_CODEX_SERVER 必须是本机回环 WebSocket 地址。");
+    }
 }

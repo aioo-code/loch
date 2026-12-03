@@ -34,4 +34,10 @@
   <Target Name="RequirePwaBuild" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('../../web/dist/index.html')" Text="Build the PWA with npm run check in web/ first." />
   </Target>
+  <Target Name="PublishWinUIResourceIndex" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(TargetDir)$(AssemblyName).pri"
+                             RelativePath="$(AssemblyName).pri" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

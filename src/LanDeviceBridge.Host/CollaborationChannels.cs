@@ -41,6 +41,12 @@ public sealed class CollaborationChannels
             return members.Values.Where(member => member.Number == number).ToArray();
     }
 
+    internal string[] ActiveNumbers()
+    {
+        lock (gate)
+            return members.Values.Select(member => member.Number).Distinct().ToArray();
+    }
+
     internal bool Contains(string number, Guid device)
     {
         lock (gate)

@@ -22,16 +22,21 @@ public sealed class BridgeHost : IAsyncDisposable
     public Pairing Devices { get; }
     public ChannelPeer Service { get; }
     public ConnectionHistory Connections { get; }
+    public ChannelChat? Chat { get; }
     public AudioChannels Audio { get; } = new();
     public event Action<DeviceMediaChange>? MediaChanged;
 
-    private BridgeHost(WebApplication app, PhysicalFileProvider assets, X509Certificate2 certificate, BridgeOptions options, ConnectionHistory connections)
+    private BridgeHost(WebApplication app, PhysicalFileProvider assets, X509Certificate2 certificate,
+        BridgeOptions options, ConnectionHistory connections, int channelNumberLength)
     {
         this.app = app;
         this.assets = assets;
         this.certificate = certificate;
         calls = new ChannelCalls(app.Lifetime.ApplicationStopping);
         Connections = connections;
+        if (options.PairingStore is { } state)
+            Chat = new ChannelChat(state, options.CodexServer, options.AdditionalWebOrigin ?? options.LanOrigin,
+                app.Lifetime.ApplicationStopping, channels, channelNumberLength);
         Devices = new Pairing(options.PairingStore);
         try
         {
@@ -47,7 +52,8 @@ public sealed class BridgeHost : IAsyncDisposable
         Audio.SoundPermissionChanged += device => Devices.RefreshSoundPermission(device, Audio.IsSoundAllowed);
     }
 
-    public static async Task<BridgeHost> StartAsync(BridgeOptions options)
+    public static async Task<BridgeHost> StartAsync(BridgeOptions options,
+        int channelNumberLength = ChannelChat.DefaultChannelNumberLength)
     {
         if (!BridgeOptions.IsLanAddress(options.Address) || options.LanPort == options.LocalPort ||
             options.LanPort is < 1 or > 65535 || options.LocalPort is < 1 or > 65535 ||
@@ -64,7 +70,7 @@ public sealed class BridgeHost : IAsyncDisposable
             throw new ArgumentException("BRIDGE_WEB_ORIGIN must be an HTTPS origin without a path.");
 
         var cert = X509CertificateLoader.LoadPkcs12FromFile(options.Certificate,
-            options.CertificatePassword, X509KeyStorageFlags.UserKeySet);
+            options.CertificatePassword, X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.PersistKeySet);
         if (cert.NotAfter <= DateTime.Now || cert.NotBefore > DateTime.Now)
         {
             cert.Dispose();
@@ -108,7 +114,7 @@ public sealed class BridgeHost : IAsyncDisposable
         BridgeHost? host = null;
         try
         {
-            host = new BridgeHost(app, assets, cert, options, connections);
+            host = new BridgeHost(app, assets, cert, options, connections, channelNumberLength);
             host.Configure(options);
             await app.StartAsync();
             try { host.discovery = new ChannelDiscovery(options, host.Service, app.Lifetime.ApplicationStopping); }
@@ -234,8 +240,9 @@ public sealed class BridgeHost : IAsyncDisposable
             return Results.Json(new { terminalId = terminal.Id });
         });
 
-        foreach (var page in new[] { "/join", "/channel", "/settings" })
+        foreach (var page in new[] { "/join", "/channel", "/settings", "/codex" })
             app.MapGet(page, () => Results.File(Path.Combine(options.WebRoot, "index.html"), "text/html; charset=utf-8"));
+        if (Chat is not null) ChannelChatEndpoints.Map(app, Chat, options);
 
         app.MapGet("/local/v1/devices", () => Results.Json(Devices.Snapshot().Select(device => new
         {
@@ -622,6 +629,8 @@ public sealed class BridgeHost : IAsyncDisposable
             {
                 if (discovery is not null)
                     await discovery.DisposeAsync();
+                if (Chat is not null)
+                    await Chat.DisposeAsync();
                 await videoDiagnostics.DisposeAsync();
                 await app.DisposeAsync();
             }

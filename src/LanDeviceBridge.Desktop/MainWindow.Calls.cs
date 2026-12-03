@@ -189,28 +189,34 @@ public sealed partial class MainWindow
     {
         var target = Devices.SelectedItem as DeviceItem;
         var phase = activeCall?.Type;
+        var canCall = channelNumber is not null && target?.CallAvailable == true;
+        CallActions.Visibility = phase is not null || canCall ? Visibility.Visible : Visibility.Collapsed;
         CallTitle.Text = phase switch
         {
             "incoming" => "现场来电",
             "ringing" => "等待接听",
             "active" => "通话中",
-            _ => "语音通话",
+            _ => string.Empty,
         };
+        CallTitle.Visibility = phase is not null ? Visibility.Visible : Visibility.Collapsed;
         CallDetails.Text = activeCall is { } current
             ? callStatus ?? current.Name ?? string.Empty
-            : callStatus ?? (channelNumber is null ? "加入频道后可呼叫现场" : callLink?.Ready != true
-                ? "正在连接频道通话"
-                : target is null ? "暂无现场设备" : target.CallAvailable ? target.Name : $"{target.Name} · 暂不可通话");
-        CallStart.Visibility = phase is null ? Visibility.Visible : Visibility.Collapsed;
-        CallStart.IsEnabled = callLink?.Ready == true && !sendingCall && target?.CallAvailable == true;
+            : callStatus ?? (canCall && callLink?.Ready != true ? "正在连接频道通话" : string.Empty);
+        CallDetails.Visibility = CallDetails.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        CallInfo.Visibility = phase is not null || CallDetails.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        CallStart.Visibility = phase is null && canCall ? Visibility.Visible : Visibility.Collapsed;
+        CallStart.IsEnabled = callLink?.Ready == true && !sendingCall && canCall;
         CallAnswer.Visibility = phase == "incoming" ? Visibility.Visible : Visibility.Collapsed;
         CallAnswer.IsEnabled = !sendingCall;
         CallEnd.Visibility = phase is null ? Visibility.Collapsed : Visibility.Visible;
-        CallEnd.Content = phase switch { "incoming" => "拒绝", "ringing" => "取消呼叫", _ => "挂断" };
+        CallEndLabel.Text = phase switch { "incoming" => "拒绝", "ringing" => "取消呼叫", _ => "挂断" };
         CallEnd.IsEnabled = !sendingCall;
         CallMute.Visibility = phase == "active" ? Visibility.Visible : Visibility.Collapsed;
         CallMute.IsEnabled = callLink?.Audio is not null && !sendingCall;
-        CallMute.Content = callLink?.Audio?.Muted == true ? "打开麦克风" : "静音麦克风";
+        var microphoneMuted = callLink?.Audio?.Muted == true;
+        CallMuteLabel.Text = microphoneMuted ? "打开麦克风" : "静音麦克风";
+        CallMuteIcon.Glyph = microphoneMuted ? "\uE720" : "\uEC54";
+        UpdateVideoOverlay();
     }
 
     private sealed class CallLink(ChannelPeer service, string number)

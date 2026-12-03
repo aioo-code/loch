@@ -32,7 +32,7 @@ function CameraPreview({ stream }: { stream?: MediaStream }) {
 
 export function ChannelCamera({ camera, page, name, onNameChange, onConnectionChange }: {
   camera: CameraSharing;
-  page: RemotePage;
+  page: Exclude<RemotePage, 'codex'>;
   name: string;
   onNameChange: (name: string) => void;
   onConnectionChange: (connection: ChannelConnection) => void;

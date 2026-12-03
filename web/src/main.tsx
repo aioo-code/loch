@@ -20,6 +20,7 @@ import { usePwaUpdate } from './pwa-update';
 import { useRemoteNavigation } from './remote-navigation';
 import { RemoteSettings, useAppearance, useDeviceName, type Appearance } from './remote-settings';
 import { registerBrowserTerminal } from './terminal';
+import { CodexChannelChat } from './codex-channel-chat';
 import { AudioSharing, defaultSoundVolume, maxSoundVolume, type AudioKind, type AudioStatus } from './audio';
 import { deletePairing, pairingPrefix, restorePairings, savePairing, storedPairing, type Pair } from './pairings';
 
@@ -43,7 +44,7 @@ function App({ appearance, setAppearance }: {
   const { updateReady, refreshing, error: refreshError, refresh, checkUpdate, checking, checkMessage } = usePwaUpdate();
   const [deviceName, setDeviceName] = useDeviceName();
   const [channel, setChannel] = useState<ChannelConnection>({ joining: false, sharing: false });
-  const { page, toggleSettings } = useRemoteNavigation(!!channel.number);
+  const { page, toggleSettings, toggleCodex } = useRemoteNavigation(!!channel.number);
   const [confirmRefresh, setConfirmRefresh] = useState(false);
   const [status, setStatus] = useState('');
   const [records, setRecords] = useState(restorePairings);
@@ -508,7 +509,8 @@ function App({ appearance, setAppearance }: {
       <h1 className="page-brand"><img src="/loch-logo.png" alt="" width="28" height="28" />Loch</h1>
       <div className="remote-header-actions">
         <Button label="刷新" onClick={requestRefresh} isDisabled={refreshing} />
-        <Button label={page !== 'settings' ? '设置' : channel.number ? '返回现场' : '返回加入页'} onClick={toggleSettings} />
+        <Button label={page === 'codex' ? channel.number ? '返回现场' : '返回加入页' : '频道消息'} onClick={toggleCodex} />
+        {page !== 'codex' && <Button label={page !== 'settings' ? '设置' : channel.number ? '返回现场' : '返回加入页'} onClick={toggleSettings} />}
       </div>
     </header>
     {updateReady && <Card>
@@ -519,8 +521,9 @@ function App({ appearance, setAppearance }: {
     </Card>}
     {refreshing && <p role="status">正在刷新…</p>}
     {refreshError && <p role="alert">{refreshError}</p>}
-    <ChannelCamera camera={camera.current} page={page} name={deviceName} onNameChange={setDeviceName}
+    <ChannelCamera camera={camera.current} page={page === 'codex' ? 'settings' : page} name={deviceName} onNameChange={setDeviceName}
       onConnectionChange={setChannel} />
+    {page === 'codex' && <CodexChannelChat name={deviceName} preferred={channel.number} />}
     {page === 'settings' && <div className="remote-narrow">
       <RemoteSettings appearance={appearance} onAppearanceChange={setAppearance} name={deviceName}
         onNameChange={setDeviceName} connection={channel} checkUpdate={() => void checkUpdate()}
@@ -603,9 +606,30 @@ function App({ appearance, setAppearance }: {
 
 function ThemedApp() {
   const [appearance, setAppearance] = useAppearance();
+  if (location.pathname === '/codex' && new URLSearchParams(location.search).get('layout') === 'panel')
+    return <Theme theme={neutralTheme} mode="system"><DesktopChannelPanel /></Theme>;
   return <Theme theme={neutralTheme} mode={appearance}>
     <App appearance={appearance} setAppearance={setAppearance} />
   </Theme>;
+}
+
+function notifyDesktopRoom(number: string) {
+  const desktop = window as Window & { chrome?: { webview?: { postMessage: (message: object) => void } } };
+  desktop.chrome?.webview?.postMessage({ type: 'loch-channel-selected', number });
+}
+
+function notifyDesktopRoster(number: string, people: string[], sessions: string[]) {
+  const desktop = window as Window & { chrome?: { webview?: { postMessage: (message: object) => void } } };
+  desktop.chrome?.webview?.postMessage({ type: 'loch-channel-roster', number, people, sessions });
+}
+
+function DesktopChannelPanel() {
+  const preferred = new URLSearchParams(location.search).get('room') ?? undefined;
+  useEffect(() => { registerBrowserTerminal(); }, []);
+  return <main className="remote-shell desktop-chat-panel">
+    <CodexChannelChat name="Loch 桌面" preferred={preferred} onRoomChange={notifyDesktopRoom}
+      onRosterChange={notifyDesktopRoster} embedded />
+  </main>;
 }
 
 createRoot(document.getElementById('root')!).render(

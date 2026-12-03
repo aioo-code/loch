@@ -3,6 +3,7 @@ using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -14,7 +15,6 @@ namespace LanDeviceBridge_Desktop;
 
 public sealed partial class MainWindow : Window
 {
-    private const double CompactWidth = 720;
     private readonly DispatcherQueueTimer refresh;
     private readonly CameraPreview cameraPreview;
     private readonly WindowsAudio windowsAudio;
@@ -50,6 +50,15 @@ public sealed partial class MainWindow : Window
             RefreshAudio();
         }));
         ConfigureChrome();
+        ContentRoot.ActualThemeChanged += (_, _) => SyncWindowTheme();
+        var settingsAccelerator = new KeyboardAccelerator
+        {
+            Key = (Windows.System.VirtualKey)188,
+            Modifiers = Windows.System.VirtualKeyModifiers.Control
+        };
+        settingsAccelerator.Invoked += SettingsAccelerator;
+        ContentRoot.KeyboardAccelerators.Add(settingsAccelerator);
+        InitializeVideoOverlay();
         refresh = DispatcherQueue.CreateTimer();
         refresh.Interval = TimeSpan.FromSeconds(1);
         refresh.Tick += (_, _) =>
@@ -89,17 +98,6 @@ public sealed partial class MainWindow : Window
             CaptionInset.Width = rightInset;
     }
 
-    private void UpdateLayout(object sender, SizeChangedEventArgs args)
-    {
-        var compact = args.NewSize.Width < CompactWidth;
-        Workspace.DisplayMode = compact ? SplitViewDisplayMode.Overlay : SplitViewDisplayMode.Inline;
-        CompactPaneBacking.Visibility = compact ? Visibility.Visible : Visibility.Collapsed;
-        UpdateCaptionInset();
-    }
-
-    private void TogglePane(object sender, RoutedEventArgs args) =>
-        Workspace.IsPaneOpen = !Workspace.IsPaneOpen;
-
     private void RotatePreview(object sender, RoutedEventArgs args) => cameraPreview.Rotate();
 
     private void ExpandPreview(object sender, RoutedEventArgs args)
@@ -108,63 +106,47 @@ public sealed partial class MainWindow : Window
         {
             AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
             Workspace.IsPaneOpen = paneBeforeExpand;
-            ExpandPreviewButton.Content = "放大";
         }
         else
         {
             paneBeforeExpand = Workspace.IsPaneOpen;
             Workspace.IsPaneOpen = false;
             AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
-            ExpandPreviewButton.Content = "还原";
         }
+        var fullscreen = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+        var label = fullscreen ? "退出全屏" : "进入全屏";
+        ExpandPreviewIcon.Glyph = fullscreen ? "\uE73F" : "\uE740";
+        AutomationProperties.SetName(ExpandPreviewButton, label);
+        ToolTipService.SetToolTip(ExpandPreviewButton, label);
+        ApplyWorkbenchLayout(ContentRoot.ActualWidth);
     }
 
     private void WorkbenchKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Key != Windows.System.VirtualKey.Escape || AppWindow.Presenter.Kind != AppWindowPresenterKind.FullScreen)
-            return;
-        args.Handled = true;
-        ExpandPreview(sender, args);
-    }
-
-    private void ChannelNumberKeyDown(object sender, KeyRoutedEventArgs args)
-    {
-        if (args.Key == Windows.System.VirtualKey.Enter && ChannelButton.IsEnabled)
+        if (args.Key == Windows.System.VirtualKey.Escape)
         {
-            args.Handled = true;
-            JoinChannel(sender, args);
+            if (AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+            {
+                args.Handled = true;
+                ExpandPreview(sender, args);
+            }
+            else if (compactChat && showCompactChat && ChatRail.Visibility == Visibility.Visible)
+            {
+                args.Handled = true;
+                ToggleChatPanel(sender, args);
+            }
         }
-    }
-
-    private void JoinChannel(object sender, RoutedEventArgs args)
-    {
-        if (selectedService is null) return;
-        var number = CollaborationChannels.NormalizeNumber(ChannelNumberInput.Text);
-        if (number is null)
-        {
-            ChannelStatus.Text = "请输入 1 至 12 位数字。";
-            return;
-        }
-        SelectChannel(number);
-        ChannelFlyout.Hide();
-    }
-
-    private void LeaveChannel(object sender, RoutedEventArgs args)
-    {
-        SelectChannel(null);
-        ChannelFlyout.Hide();
     }
 
     private void SelectChannel(string? number)
     {
-        ChannelStatus.Text = number is null ? string.Empty : $"频道 {number}";
         if (channelNumber == number) return;
 
         CancelServiceScan();
         remoteCameras = [];
         channelNumber = number;
         selectedDevice = null;
-        cameraPreview.Stop();
+        StopVideoPreviews();
         SaveSession();
         RefreshServiceControls();
         RefreshStatus();
@@ -453,23 +435,26 @@ public sealed partial class MainWindow : Window
             var scale = ContentRoot.XamlRoot.RasterizationScale;
             var workArea = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
             AppWindow.Resize(new SizeInt32(
-                Math.Min((int)Math.Round(1080 * scale), workArea.Width),
-                Math.Min((int)Math.Round(720 * scale), workArea.Height)));
+                Math.Min((int)Math.Round(1240 * scale), workArea.Width),
+                Math.Min((int)Math.Round(780 * scale), workArea.Height)));
             options = BridgeOptions.FromEnvironment();
             var session = DesktopSession.Load(options.PairingStore);
             terminalToken = session.TerminalToken ?? Convert.ToHexString(
                 System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
             preferredService = session.ServiceId;
             channelNumber = session.Channel;
-            ChannelNumberInput.Text = channelNumber ?? string.Empty;
+            LoadWorkbenchPreferences(session);
             refresh.Start();
             RefreshServiceControls();
             RefreshStatus();
-            ScanServices();
+            if (Environment.GetEnvironmentVariable("BRIDGE_START_LOCAL") == "1")
+                ToggleLocalService(sender, args);
+            else
+                ScanServices();
         }
         catch (Exception error)
         {
-            ServiceStatus.Text = "本机通道不可用";
+            ServiceContext.Text = "本机通道不可用";
             StartError.Message = error.Message;
             StartError.IsOpen = true;
         }
@@ -531,16 +516,12 @@ public sealed partial class MainWindow : Window
             }
         }
 
-        EmptyState.Text = selectedService is null
-            ? preferredService is null ? "请选择 Loch 服务" : "等待所选服务恢复"
-            : channelNumber is not null ? "频道内暂无现场设备"
-            : "输入频道号加入";
-        EmptyState.Visibility = devices.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        OnlineCount.Text = $"{devices.Count(item => item.Device.Online)} 台在线";
+        OnlineCount.Text = devices.Length == 0 ? "暂无设备" : $"{devices.Count(item => item.Device.Online)} 台在线";
         RefreshCurrentDevice();
         RefreshPreview();
         RefreshAudio();
         RefreshCallControls();
+        RefreshChannelWorkspace();
         ReleaseUnusedAudio();
     }
 
@@ -556,21 +537,11 @@ public sealed partial class MainWindow : Window
         RefreshPreview();
         RefreshAudio();
         RefreshCallControls();
-        if (Workspace.DisplayMode == SplitViewDisplayMode.Overlay && selectedDevice is not null)
-            Workspace.IsPaneOpen = false;
     }
 
     private void RefreshCurrentDevice()
     {
         var item = Devices.SelectedItem as DeviceItem;
-        CurrentDeviceName.Text = item?.Name ?? "现场画面";
-        CurrentDeviceStatus.Text = (item, channelNumber) switch
-        {
-            (null, null) => "选择服务并加入频道",
-            (null, _) => "等待频道内的现场设备",
-            (_, { }) => item.Status,
-            _ => item.Device.Online ? "已连接" : "已断开 · 可从设备页面重连",
-        };
         LegacyDeviceButton.Visibility = item?.IsPaired == true ? Visibility.Visible : Visibility.Collapsed;
         CurrentDeviceMenu.DataContext = item;
         CurrentDeviceMenu.IsEnabled = item?.IsPaired == true;
@@ -587,25 +558,31 @@ public sealed partial class MainWindow : Window
         QualityPicker.Visibility = item?.IsPaired == true ? Visibility.Visible : Visibility.Collapsed;
         QualityPicker.SelectedItem = QualityPicker.Items.OfType<ComboBoxItem>()
             .First(option => Equals(option.Tag, quality));
+        UpdateVideoToolbar(item);
+        if (RefreshVideoStage())
+            return;
         if (item?.Sharing == true)
         {
-            PreviewPrompt.Text = "正在等待摄像头画面。";
+            PreviewPrompt.Text = "等待摄像头画面";
+            PreviewStatus.Visibility = Visibility.Visible;
             cameraPreview.Select(host, item.Device, item.Remote);
             return;
         }
 
         cameraPreview.Select(host, null);
-        PreviewStatus.Text = item is null ? "暂无画面" : !item.Device.Online ? "设备已断开"
-            : camera.State == MediaState.Starting ? "正在开启手机摄像头…"
-            : camera.State == MediaState.ActionRequired ? "请在手机上允许使用摄像头。"
-            : camera.State == MediaState.Failed ? "摄像头开启失败，可重试。" : "尚未共享摄像头";
+        PreviewStatus.Text = string.Empty;
+        PreviewStatus.Visibility = Visibility.Collapsed;
         PreviewPrompt.Text = item is null
-            ? selectedService is null ? "选择 Loch 服务后加入频道。"
-                : channelNumber is null ? "加入频道后，可查看现场共享的画面。"
-                : "等待现场设备加入频道并共享摄像头。"
-            : item.Device.Online
-                ? item.IsPaired ? "在手机上开启摄像头后，画面会显示在这里。" : "等待现场共享摄像头。"
-                : "打开这台设备的 Web 页面并重新连接。";
+            ? selectedService is null && preferredService is null ? "选择 Loch 服务"
+                : channelNumber is null ? "加入频道查看直播" : "暂无直播"
+            : !item.Device.Online ? "设备已断开"
+                : camera.State switch
+                {
+                    MediaState.Starting => "正在开启摄像头…",
+                    MediaState.ActionRequired => "请在手机上允许使用摄像头",
+                    MediaState.Failed => "摄像头开启失败，可重试",
+                    _ => "等待共享摄像头"
+                };
     }
 
     private void CloseToTray(AppWindow sender, AppWindowClosingEventArgs args)
@@ -652,7 +629,8 @@ public sealed partial class MainWindow : Window
         CancelServiceScan();
         var callWorker = callLink?.Worker;
         CloseCallLink();
-        cameraPreview.Stop();
+        StopVideoPreviews();
+        CloseRemoteChat();
         if (callWorker is not null) await callWorker;
         if (localServiceTransition is { } transition) await transition;
         try { await windowsAudio.DisposeAsync(); }

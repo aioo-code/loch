@@ -6,7 +6,8 @@ using Microsoft.Web.WebView2.Core;
 
 namespace LanDeviceBridge_Desktop;
 
-internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBlock metrics, Button rotateButton)
+internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBlock metrics, Button rotateButton,
+    Action? promote = null)
 {
     private const string PreviewHost = "loch-preview.test";
     private const string PreviewUrl = "https://" + PreviewHost + "/index.html";
@@ -20,6 +21,22 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
     private BridgeHost? previewHost;
     private string? frameSize;
     private int slowSamples;
+    private bool promotable;
+    private CoreWebView2PreferredColorScheme colorScheme;
+
+    internal void SetTheme(ElementTheme theme)
+    {
+        colorScheme = theme == ElementTheme.Dark ? CoreWebView2PreferredColorScheme.Dark : CoreWebView2PreferredColorScheme.Light;
+        if (surface.CoreWebView2 is { } browser) browser.Profile.PreferredColorScheme = colorScheme;
+    }
+
+    internal void SetPromotable(bool value)
+    {
+        if (promotable == value) return;
+        promotable = value;
+        if (stream is not null && initialize?.IsCompletedSuccessfully == true)
+            Post(new { type = "promotion", stream, enabled = value });
+    }
 
     internal void Select(BridgeHost? host, DeviceStatus? device, RemoteChannelCamera? remote = null)
     {
@@ -53,7 +70,7 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
         watching?.Cancel();
         watching = null;
         selected = null;
-        ClearFrameState();
+        if (stream is not null || surface.Visibility != Visibility.Collapsed) HidePreview();
     }
 
     private void ClearFrameState()
@@ -94,7 +111,8 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
         {
             initialize ??= InitializeAsync();
             await initialize.WaitAsync(current.Token);
-            Post(new { type = "reset", stream = id, turns = orientations.GetValueOrDefault(device.Id) });
+            current.Token.ThrowIfCancellationRequested();
+            Post(new { type = "reset", stream = id, turns = orientations.GetValueOrDefault(device.Id), promotable });
             var frames = remote is null ? host!.ReadVideoFramesAsync(device.Id, current.Token)
                 : remote.ReadFramesAsync(current.Token);
             await foreach (var frame in frames)
@@ -135,6 +153,7 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
     {
         await surface.EnsureCoreWebView2Async();
         var browser = surface.CoreWebView2;
+        browser.Profile.PreferredColorScheme = colorScheme;
         browser.SetVirtualHostNameToFolderMapping(PreviewHost, Path.Combine(AppContext.BaseDirectory, "preview"),
             CoreWebView2HostResourceAccessKind.Deny);
         browser.Settings.AreDefaultContextMenusEnabled = false;
@@ -176,6 +195,9 @@ internal sealed class CameraPreview(WebView2 surface, TextBlock status, TextBloc
 
         switch (data.GetProperty("type").GetString())
         {
+            case "promote":
+                if (promotable) promote?.Invoke();
+                break;
             case "frame-processed":
                 frameProcessed?.TrySetResult();
                 break;

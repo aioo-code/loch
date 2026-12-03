@@ -1,6 +1,7 @@
 const bridge = window.chrome.webview;
 const canvas = document.querySelector('canvas');
 const context = canvas.getContext('2d');
+const promote = document.querySelector('#promote');
 let decoder;
 let setupCodec;
 let stream;
@@ -23,10 +24,11 @@ function orient(turns) {
   canvas.toggleAttribute('data-quarter-turn', turns % 2 !== 0);
 }
 
-function reset(id, turns) {
+function reset(id, turns, promotable) {
   clearDecoder();
   clearInterval(statsTimer);
   stream = id;
+  promote.hidden = !(id && promotable);
   timestamp = 0;
   reported = false;
   lastKeyframeRequest = -Infinity;
@@ -130,10 +132,14 @@ function show(encoded) {
 
 bridge.addEventListener('message', ({ data: message }) => {
   if (message.type === 'reset') {
-    reset(message.stream, message.turns);
+    reset(message.stream, message.turns, message.promotable);
     return;
   }
   if (message.stream !== stream) return;
+  if (message.type === 'promotion') {
+    promote.hidden = !message.enabled;
+    return;
+  }
   if (message.type === 'rotate') {
     orient(message.turns);
     return;
@@ -146,4 +152,8 @@ bridge.addEventListener('message', ({ data: message }) => {
   } finally {
     bridge.postMessage({ type: 'frame-processed', stream });
   }
+});
+
+promote.addEventListener('click', () => {
+  if (stream && !promote.hidden) bridge.postMessage({ type: 'promote', stream });
 });
