@@ -14,14 +14,15 @@ Loch is a LAN channel workbench for Windows and phones. One Windows PC runs the 
 
 ## Get started
 
-Use the portable ZIP on **Windows 11 x64**. It includes .NET and the Windows App SDK. Install the system runtimes if they are missing. [WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) · [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)
+**Windows 11 x64** is available as an MSI installer and a portable ZIP. Both include .NET and the Windows App SDK. Install the system runtimes if they are missing. [WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) · [Microsoft Visual C++ x64 Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)
 
-1. Download `Loch-v*-win-x64.zip`, extract the entire archive, and open PowerShell in the extracted folder. [Latest release](https://github.com/aioo-code/loch/releases/latest)
-2. Run `.\Start-Loch.ps1`. If the PC has multiple private IPv4 addresses, run `.\Start-Loch.ps1 -Address 192.168.1.10` with the address your phone can reach.
-3. On your phone, import and trust the public `bridge-root.cer` from the PC that hosts the service. The launcher on that PC prints the certificate path. On iOS, also enable full trust for the installed root in Certificate Trust Settings. Keep `bridge.pfx` on the host PC.
-4. In **服务管理** (Service Management), join an existing service or select **开启本机服务** (Start local service) on the PC that will host it. If Windows Firewall prompts, allow access on the LAN you are using.
-5. Select **加入频道** (Join channel) in the Windows workbench or use **+** in the sidebar to create a channel. In **服务管理** (Service management), select **手机直播入口** (Phone live video) and scan the QR code. Join the same channel on the phone, select **开始共享** (Start sharing), and allow camera access. Keep Loch in the foreground while sharing.
-6. Select the member avatars in the Windows title bar to choose a video or call device. Hover over the video to reveal its toolbar. Call from either device and accept the call on the other.
+- **MSI**. Run `Loch-v*-win-x64.msi`, then open **Loch** from the Start menu. [Latest release](https://github.com/aioo-code/loch/releases/latest)
+- **Portable ZIP**. Extract all of `Loch-v*-win-x64.zip` and run `.\Start-Loch.ps1` from that folder. If the PC has multiple private IPv4 addresses, pass `-Address 192.168.1.10` with the address your phone can reach. [Latest release](https://github.com/aioo-code/loch/releases/latest)
+
+1. On your phone, import and trust the public `bridge-root.cer` from the host PC. The launcher prints the certificate path. For the MSI install, look under `%LOCALAPPDATA%\Loch\Portable` in the directory for the host's IPv4 address. On iOS, also enable full trust for the installed root in Certificate Trust Settings. Keep `bridge.pfx` on the host PC.
+2. In **服务管理** (Service Management), join an existing service or select **开启本机服务** (Start local service) on the PC that will host it. If Windows Firewall prompts, allow access on the LAN you are using.
+3. Select **加入频道** (Join channel) in the Windows workbench or use **+** in the sidebar to create a channel. In **服务管理** (Service management), select **手机直播入口** (Phone live video) and scan the QR code. Join the same channel on the phone, select **开始共享** (Start sharing), and allow camera access. Keep Loch in the foreground while sharing.
+4. Select the member avatars in the Windows title bar to choose a video or call device. Hover over the video to reveal its toolbar. Call from either device and accept the call on the other.
 
 New channel numbers have eight digits by default. You can set their length from one to eight digits in **设置** (Settings).
 
@@ -53,7 +54,7 @@ dotnet build src/LanDeviceBridge.Desktop -p:Platform=x64
 node --test tests/sound_playback.mjs
 ```
 
-To build the self-contained Windows ZIP and its SHA-256 checksum, run `.\tools\Build-Release.ps1 -Version 0.3.0`.
+To build the self-contained Windows ZIP and its SHA-256 checksum, run `.\tools\Build-Release.ps1 -Version 0.3.0`. With Python 3 installed, run `.\tools\Build-Msi.ps1 -Version 0.3.0` to build a standalone MSI and checksum from the verified ZIP using the Windows packaging tools.
 
 ## Local API
 

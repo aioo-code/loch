@@ -14,14 +14,15 @@ Loch 是面向 Windows 和手机的局域网频道工作台。一台 Windows 电
 
 ## 快速开始
 
-免安装 ZIP 适用于 **Windows 11 x64**，内含 .NET 和 Windows App SDK。若系统缺少以下组件，请先安装。 [WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) · [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)
+**Windows 11 x64** 提供 MSI 安装包与免安装 ZIP，两个版本均内含 .NET 和 Windows App SDK。若系统缺少以下组件，请先安装。 [WebView2 Evergreen](https://developer.microsoft.com/microsoft-edge/webview2/) · [Microsoft Visual C++ x64 运行库](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)
 
-1. 下载 `Loch-v*-win-x64.zip`，完整解压，在解压后的文件夹内打开 PowerShell。 [最新版本](https://github.com/aioo-code/loch/releases/latest)
-2. 运行 `.\Start-Loch.ps1`。如果电脑有多个局域网 IPv4 地址，运行 `.\Start-Loch.ps1 -Address 192.168.1.10`，将示例替换为手机能访问的地址。
-3. 在手机上导入并信任服务电脑上的公开证书 `bridge-root.cer`。服务电脑的启动脚本会打印证书路径。iOS 还需在「证书信任设置」中启用完全信任。将 `bridge.pfx` 留在服务电脑上。
-4. 在「服务管理」加入已有的 Loch 服务，也可以在提供服务的电脑上点「开启本机服务」。若 Windows 防火墙弹出提示，允许目标局域网访问。
-5. 在 Windows 工作台选择「加入频道」并输入频道号，或用左侧栏的「+」新建频道。在「服务管理 → 手机直播入口」打开二维码并用手机扫码。在手机上加入同一频道，点「开始共享」并允许相机访问。共享时请让手机上的 Loch 保持在前台。
-6. 在 Windows 点标题栏的成员头像，选择直播或通话设备。鼠标悬停在画面上可打开工具栏。需要对讲时，从任一端发起呼叫，在另一端接听。
+- **MSI**。运行 `Loch-v*-win-x64.msi`，安装后从开始菜单打开 **Loch**。 [最新版本](https://github.com/aioo-code/loch/releases/latest)
+- **免安装 ZIP**。完整解压 `Loch-v*-win-x64.zip`，在该目录用 PowerShell 运行 `.\Start-Loch.ps1`。电脑有多个局域网 IPv4 地址时，传入 `-Address 192.168.1.10`，将示例替换为手机能访问的地址。 [最新版本](https://github.com/aioo-code/loch/releases/latest)
+
+1. 在手机上导入并信任服务电脑上的公开证书 `bridge-root.cer`。启动脚本会打印路径。MSI 安装版的证书可在 `%LOCALAPPDATA%\Loch\Portable` 下按服务电脑的 IPv4 地址找到。iOS 还需在「证书信任设置」中启用完全信任。将 `bridge.pfx` 留在服务电脑上。
+2. 在「服务管理」加入已有的 Loch 服务，也可以在提供服务的电脑上点「开启本机服务」。若 Windows 防火墙弹出提示，允许目标局域网访问。
+3. 在 Windows 工作台选择「加入频道」并输入频道号，或用左侧栏的「+」新建频道。在「服务管理 → 手机直播入口」打开二维码并用手机扫码。在手机上加入同一频道，点「开始共享」并允许相机访问。共享时请让手机上的 Loch 保持在前台。
+4. 在 Windows 点标题栏的成员头像，选择直播或通话设备。鼠标悬停在画面上可打开工具栏。需要对讲时，从任一端发起呼叫，在另一端接听。
 
 新建频道号默认 8 位，可在「设置」中调整为 1–8 位。
 
@@ -53,7 +54,7 @@ dotnet build src/LanDeviceBridge.Desktop -p:Platform=x64
 node --test tests/sound_playback.mjs
 ```
 
-运行 `.\tools\Build-Release.ps1 -Version 0.3.0` 可生成 Windows 自包含 ZIP 和 SHA-256 校验文件。
+运行 `.\tools\Build-Release.ps1 -Version 0.3.0` 可生成 Windows 自包含 ZIP 和 SHA-256 校验文件。安装 Python 3 后，可运行 `.\tools\Build-Msi.ps1 -Version 0.3.0` 用 Windows 自带的打包工具从该 ZIP 生成 MSI 和对应校验文件。
 
 ## 本机 API
 
